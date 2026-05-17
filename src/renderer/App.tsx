@@ -1,40 +1,84 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, CheckCircle2, ChevronDown, Code2, Command, Folder, Loader2, PanelLeft, Send, Settings2, Sparkles, TerminalSquare } from "lucide-react";
-import { Button, Card, Chip, Input, ScrollShadow, Spinner, TextArea } from "@heroui/react";
-import { EmptyState, Segment } from "@heroui-pro/react";
+import {
+  Archive,
+  ArrowUp,
+  Bot,
+  Box,
+  Check,
+  ChevronDown,
+  Circle,
+  Clock3,
+  Code2,
+  Command,
+  CornerUpRight,
+  Edit3,
+  Folder,
+  FolderPlus,
+  Gauge,
+  GitBranch,
+  Grid2X2,
+  History,
+  Info,
+  Laptop,
+  Mic,
+  MoreHorizontal,
+  PanelLeft,
+  Play,
+  Plus,
+  Search,
+  Settings,
+  ShieldAlert,
+  Smartphone,
+  TerminalSquare
+} from "lucide-react";
 import type { AgentMessage, ChatChunk, ProviderId, RuntimeStatus } from "../shared/agent";
 
-const providerCopy: Record<ProviderId, { name: string; subtitle: string; accent: string }> = {
+const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
     name: "Claude Agent",
     subtitle: "Agent SDK streaming",
-    accent: "#b65f2a"
+    model: "Claude"
   },
   codex: {
-    name: "Codex Server",
+    name: "Codex",
     subtitle: "App-server protocol",
-    accent: "#0a84ff"
+    model: "5.5"
   }
 };
 
-const starterPrompts = [
-  "Inspect this repo and summarize the fastest useful next step.",
-  "Find risky files for a first implementation pass.",
-  "Create a minimal test plan for the current workspace."
+const conversations = [
+  { title: "Build Electron Claude/Codex ...", time: "28 分", active: true },
+  { title: "Refactor auth middleware...", time: "40 分" },
+  { title: "Debug WebSocket reconnect", time: "46 分" },
+  { title: "移除本地代理提交", time: "1 小时" },
+  { title: "Fix streaming parser edge...", time: "1 小时" },
+  { title: "解释 SSH 自动发现原理", time: "1 小时" },
+  { title: "Add OAuth2 refresh flow...", time: "1 小时" },
+  { title: "Optimize bundle splitting...", time: "2 小时" },
+  { title: "Handle nil session state...", time: "2 小时" }
 ];
 
+const projects = ["codingx", "web-app", "my-cli", "local-agent", "deploy-cli"];
+
 export function App() {
-  const [provider, setProvider] = useState<ProviderId>("claude");
+  const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [status, setStatus] = useState<RuntimeStatus | null>(null);
   const [cwd, setCwd] = useState("");
   const [model, setModel] = useState("");
-  const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("medium");
+  const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
+  const [projectMenuOpen, setProjectMenuOpen] = useState(true);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
+  const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedConversation, setSelectedConversation] = useState<string | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
   const activeProvider = providerCopy[provider];
+  const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
 
   useEffect(() => {
     void window.codingx.runtimeStatus().then((runtime) => {
@@ -55,6 +99,22 @@ export function App() {
     if (!status) return "Checking";
     return status[provider] ? "Ready" : "Install pending";
   }, [provider, status]);
+
+  function openSettings() {
+    setSidebarMenuOpen(false);
+    setConversationMenuOpen(false);
+    setProjectMenuOpen(false);
+    setModeMenuOpen(false);
+    setSettingsOpen(true);
+  }
+
+  if (settingsOpen) {
+    return (
+      <main className="codex-shell settings-only-shell">
+        <SettingsView onBack={() => setSettingsOpen(false)} />
+      </main>
+    );
+  }
 
   function applyChunk(chunk: ChatChunk) {
     if (chunk.kind === "status" && !chunk.text) return;
@@ -96,6 +156,8 @@ export function App() {
 
     setPrompt("");
     setIsRunning(true);
+    setProjectMenuOpen(false);
+    setModeMenuOpen(false);
     setMessages((current) => [
       ...current,
       {
@@ -128,173 +190,598 @@ export function App() {
   }
 
   return (
-    <main className="app-shell bg-background text-foreground">
-      <aside className="sidebar-panel border-separator bg-background/70">
-        <div className="traffic-space" />
-        <div className="flex items-center gap-3 px-2 pb-5">
-          <div className="grid size-9 place-items-center rounded-2xl bg-foreground text-background shadow-surface">
-            <Command size={18} />
-          </div>
-          <div>
-            <h1 className="text-sm font-semibold">CodingX</h1>
-            <p className="text-muted text-xs">Local agent console</p>
-          </div>
-        </div>
+    <main className="codex-shell">
+      <Sidebar
+        activeConversation={selectedConversation}
+        conversationMenuOpen={conversationMenuOpen}
+        sidebarMenuOpen={sidebarMenuOpen}
+        onConversationMenuOpen={() => {
+          setConversationMenuOpen(!conversationMenuOpen);
+          setSidebarMenuOpen(false);
+          setProjectMenuOpen(false);
+          setModeMenuOpen(false);
+        }}
+        onConversationSelect={setSelectedConversation}
+        onOpenSettings={openSettings}
+        onSidebarMenuOpen={() => {
+          setSidebarMenuOpen(!sidebarMenuOpen);
+          setConversationMenuOpen(false);
+          setProjectMenuOpen(false);
+          setModeMenuOpen(false);
+        }}
+      />
 
-        <Segment
-          aria-label="Provider"
-          className="provider-segment"
-          selectedKey={provider}
-          onSelectionChange={(key) => setProvider(String(key) as ProviderId)}
-        >
-          <Segment.Item id="claude">
-            <Sparkles size={15} />
-            Claude
-          </Segment.Item>
-          <Segment.Item id="codex">
-            <Segment.Separator />
-            <TerminalSquare size={15} />
-            Codex
-          </Segment.Item>
-        </Segment>
+      <section className="workspace">
+        <TopBar
+          provider={provider}
+          providerHealth={providerHealth}
+          onProviderChange={setProvider}
+          onOpenSettings={openSettings}
+        />
 
-        <section className="sidebar-section">
-          <p className="section-label">Workspace</p>
-          <Input
-            aria-label="Workspace path"
-            className="w-full text-xs"
-            placeholder="Workspace path"
-            value={cwd}
-            variant="secondary"
-            onChange={(event) => setCwd(event.target.value)}
-          />
-          <div className="flex items-center gap-2 px-1 text-xs text-muted">
-            <Folder size={14} />
-            <span className="truncate">cwd for both agents</span>
-          </div>
-        </section>
-
-        <section className="sidebar-section mt-auto">
-          <p className="section-label">Runtime</p>
-          <Chip color={providerHealth === "Ready" ? "success" : "warning"} size="sm" variant="soft">
-            <CheckCircle2 size={13} />
-            <Chip.Label>{providerHealth}</Chip.Label>
-          </Chip>
-        </section>
-      </aside>
-
-      <section className="grid min-h-screen min-w-0 flex-1 grid-rows-[auto_auto_1fr_auto] gap-5 px-7 py-6">
-        <header className="flex items-center justify-between pt-2">
-          <div className="flex items-center gap-3">
-            <Button aria-label="Toggle Sidebar" isIconOnly variant="ghost">
-              <PanelLeft size={18} />
-            </Button>
-            <div>
-              <h2 className="text-2xl font-semibold leading-none">{activeProvider.name}</h2>
-              <p className="text-muted mt-1 text-sm">{activeProvider.subtitle}</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Segment
-              aria-label="Reasoning effort"
-              selectedKey={effort}
-              size="sm"
-              variant="ghost"
-              onSelectionChange={(key) => setEffort(String(key) as typeof effort)}
-            >
-              {(["low", "medium", "high", "max"] as const).map((item) => (
-                <Segment.Item key={item} id={item}>
-                  {item}
-                </Segment.Item>
-              ))}
-            </Segment>
-            <Button aria-label="Settings" isIconOnly variant="outline">
-              <Settings2 size={18} />
-            </Button>
-          </div>
-        </header>
-
-        <Card className="hero-card" style={{ "--provider-accent": activeProvider.accent } as React.CSSProperties}>
-          <Card.Header className="flex-row items-start justify-between gap-6">
-            <div>
-              <Chip color={providerHealth === "Ready" ? "success" : "warning"} size="sm" variant="soft">
-                <Bot size={13} />
-                <Chip.Label>{providerHealth}</Chip.Label>
-              </Chip>
-              <Card.Title className="mt-3 text-2xl">Chat with local coding agents.</Card.Title>
-              <Card.Description className="mt-2 max-w-2xl text-sm">
-                Claude runs through the Agent SDK. Codex runs through the app-server protocol over local stdio.
-              </Card.Description>
-            </div>
-            <label className="flex min-w-[250px] items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2">
-              <Code2 className="text-muted" size={16} />
-              <Input
-                aria-label="Model override"
-                className="w-full"
-                placeholder="Model override"
-                value={model}
-                variant="secondary"
-                onChange={(event) => setModel(event.target.value)}
+        <div className="chat-stage">
+            {selectedConversation ? (
+              <ChatDetailView
+                activeProvider={activeProvider}
+                effort={effort}
+                isRunning={isRunning}
+                modeMenuOpen={modeMenuOpen}
+                model={model}
+                projectMenuOpen={projectMenuOpen}
+                prompt={prompt}
+                provider={provider}
+                setEffort={setEffort}
+                setModeMenuOpen={(open) => {
+                  setModeMenuOpen(open);
+                  setProjectMenuOpen(false);
+                  setSidebarMenuOpen(false);
+                  setConversationMenuOpen(false);
+                }}
+                setModel={setModel}
+                setProjectMenuOpen={(open) => {
+                  setProjectMenuOpen(open);
+                  setModeMenuOpen(false);
+                  setSidebarMenuOpen(false);
+                  setConversationMenuOpen(false);
+                }}
+                setPrompt={setPrompt}
+                submit={submit}
+                title={selectedConversation}
               />
-              <ChevronDown className="text-muted" size={16} />
-            </label>
-          </Card.Header>
-        </Card>
-
-        <ScrollShadow ref={transcriptRef} className="min-h-0 overflow-y-auto px-1 py-1" hideScrollBar size={72}>
-          {messages.length === 0 ? (
-            <div className="flex h-full min-h-[320px] items-center justify-center">
-              <EmptyState className="w-full max-w-2xl rounded-2xl border border-dashed border-border bg-surface/60">
-                <EmptyState.Header>
-                  <EmptyState.Media variant="icon">
-                    <Sparkles size={24} />
-                  </EmptyState.Media>
-                  <EmptyState.Title>Start a Local Agent Thread</EmptyState.Title>
-                  <EmptyState.Description className="max-w-md">
-                    Pick Claude or Codex, then send a workspace-aware prompt.
-                  </EmptyState.Description>
-                </EmptyState.Header>
-                <EmptyState.Content className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
-                  {starterPrompts.map((item) => (
-                    <Button key={item} className="h-auto justify-start whitespace-normal text-left" variant="outline" onPress={() => setPrompt(item)}>
-                      {item}
-                    </Button>
+            ) : messages.length === 0 ? (
+              <div className="empty-center">
+                <h1>要在 {compactCwd} 中构建什么?</h1>
+                <Composer
+                  activeProvider={activeProvider}
+                  effort={effort}
+                  isRunning={isRunning}
+                  modeMenuOpen={modeMenuOpen}
+                  model={model}
+                  projectMenuOpen={projectMenuOpen}
+                  prompt={prompt}
+                  provider={provider}
+                  setEffort={setEffort}
+                  setModeMenuOpen={(open) => {
+                    setModeMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setModel={setModel}
+                  setProjectMenuOpen={(open) => {
+                    setProjectMenuOpen(open);
+                    setModeMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setPrompt={setPrompt}
+                  submit={submit}
+                />
+              </div>
+            ) : (
+              <div className="conversation-layout">
+                <div ref={transcriptRef} className="transcript">
+                  {messages.map((message) => (
+                    <MessageBubble key={message.id} message={message} />
                   ))}
-                </EmptyState.Content>
-              </EmptyState>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3 pb-2">
-              {messages.map((message) => (
-                <MessageBubble key={message.id} message={message} />
-              ))}
-            </div>
-          )}
-        </ScrollShadow>
-
-        <form className="composer-card border-separator bg-surface" onSubmit={submit}>
-          <TextArea
-            aria-label="Message prompt"
-            className="min-h-12 flex-1"
-            placeholder={`Message ${activeProvider.name}`}
-            rows={2}
-            value={prompt}
-            variant="secondary"
-            onChange={(event) => setPrompt(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                void submit();
-              }
-            }}
-          />
-          <Button aria-label="Send Message" isDisabled={!prompt.trim() || isRunning} isIconOnly isPending={isRunning} type="submit">
-            {isRunning ? <Spinner color="current" size="sm" /> : <Send size={18} />}
-          </Button>
-        </form>
+                </div>
+                <Composer
+                  activeProvider={activeProvider}
+                  effort={effort}
+                  isRunning={isRunning}
+                  modeMenuOpen={modeMenuOpen}
+                  model={model}
+                  projectMenuOpen={projectMenuOpen}
+                  prompt={prompt}
+                  provider={provider}
+                  setEffort={setEffort}
+                  setModeMenuOpen={(open) => {
+                    setModeMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setModel={setModel}
+                  setProjectMenuOpen={(open) => {
+                    setProjectMenuOpen(open);
+                    setModeMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setPrompt={setPrompt}
+                  submit={submit}
+                />
+              </div>
+            )}
+        </div>
       </section>
     </main>
+  );
+}
+
+function Sidebar({
+  activeConversation,
+  conversationMenuOpen,
+  onConversationSelect,
+  sidebarMenuOpen,
+  onConversationMenuOpen,
+  onOpenSettings,
+  onSidebarMenuOpen
+}: {
+  activeConversation: string | null;
+  conversationMenuOpen: boolean;
+  onConversationSelect: (title: string) => void;
+  sidebarMenuOpen: boolean;
+  onConversationMenuOpen: () => void;
+  onOpenSettings: () => void;
+  onSidebarMenuOpen: () => void;
+}) {
+  return (
+    <aside className="codex-sidebar">
+      <div className="window-lights" aria-hidden="true">
+        <span className="light red" />
+        <span className="light yellow" />
+        <span className="light green" />
+        <PanelLeft size={15} />
+        <span className="history-arrows">←</span>
+        <span className="history-arrows muted">→</span>
+      </div>
+
+      <nav className="primary-nav" aria-label="Primary">
+        <button type="button">
+          <Edit3 size={18} />
+          新对话
+        </button>
+        <button type="button">
+          <Search size={18} />
+          搜索
+        </button>
+        <button type="button">
+          <Grid2X2 size={18} />
+          插件
+        </button>
+        <button type="button">
+          <Clock3 size={18} />
+          自动化
+        </button>
+      </nav>
+
+      <section className="chat-list-block">
+        <div className="chat-list-heading">
+          <span>所有对话</span>
+          <div>
+            <button aria-label="对话整理菜单" className="heading-icon" type="button" onClick={onSidebarMenuOpen}>
+              <MoreHorizontal size={16} />
+            </button>
+            <FolderPlus size={16} />
+            <Edit3 size={15} />
+          </div>
+        </div>
+        {sidebarMenuOpen ? <SidebarSortMenu /> : null}
+        <div className="conversation-list">
+          {conversations.map((item, index) => (
+            <button key={item.title} className={item.title === activeConversation ? "selected" : ""} type="button" onClick={() => onConversationSelect(item.title)}>
+              <span className="conversation-title">{item.title}</span>
+              {index === 0 ? (
+                <span className="conversation-menu-trigger" role="button" tabIndex={0} aria-label="对话菜单" onClick={(event) => { event.stopPropagation(); onConversationMenuOpen(); }}>
+                  <CornerUpRight size={14} />
+                </span>
+              ) : (
+                <CornerUpRight size={14} />
+              )}
+              <span className="conversation-time">{item.time}</span>
+              {index === 0 ? <Circle className="conversation-dot" size={13} /> : null}
+            </button>
+          ))}
+        </div>
+        {conversationMenuOpen ? <ConversationMenu /> : null}
+      </section>
+
+      <div className="sidebar-footer">
+        <button type="button" onClick={onOpenSettings}>
+          <Settings size={18} />
+          设置
+        </button>
+        <Smartphone size={17} />
+      </div>
+    </aside>
+  );
+}
+
+function SidebarSortMenu() {
+  return (
+    <div className="sidebar-popover sort-menu">
+      <button type="button">
+        <Archive size={16} />
+        归档所有聊天
+      </button>
+      <button className="hovered" type="button">
+        <Folder size={16} />
+        整理侧边栏
+        <ChevronDown size={15} />
+      </button>
+      <button type="button">
+        <Clock3 size={16} />
+        排序条件
+        <ChevronDown size={15} />
+      </button>
+      <div className="sidebar-submenu">
+        <button type="button">
+          <Folder size={16} />
+          按项目
+        </button>
+        <button type="button">
+          <Folder size={16} />
+          近期项目
+        </button>
+        <button type="button">
+          <Clock3 size={16} />
+          按时间顺序
+          <Check size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ConversationMenu() {
+  return (
+    <div className="sidebar-popover conversation-menu-popover">
+      <button type="button">
+        <Archive size={16} />
+        置顶对话
+        <small>⌥⌘P</small>
+      </button>
+      <button type="button">
+        <Edit3 size={16} />
+        重命名对话
+        <small>⌥⌘R</small>
+      </button>
+      <button type="button">
+        <Archive size={16} />
+        归档对话
+        <small>⇧⌘A</small>
+      </button>
+      <div className="menu-divider" />
+      <button type="button">
+        <Folder size={16} />
+        复制工作目录
+        <small>⇧⌘C</small>
+      </button>
+      <button type="button">
+        <Command size={16} />
+        复制会话 ID
+        <small>⌥⌘C</small>
+      </button>
+      <button type="button">
+        <Archive size={16} />
+        复制深度链接
+        <small>⌥⌘L</small>
+      </button>
+      <button type="button">
+        <Archive size={16} />
+        复制为 Markdown
+      </button>
+    </div>
+  );
+}
+
+function TopBar({
+  provider,
+  providerHealth,
+  onProviderChange,
+  onOpenSettings
+}: {
+  provider: ProviderId;
+  providerHealth: string;
+  onProviderChange: (provider: ProviderId) => void;
+  onOpenSettings: () => void;
+}) {
+  return (
+    <header className="topbar">
+      <div className="topbar-title" />
+      <div className="topbar-actions">
+        <button className="icon-button subtle" aria-label="Run" type="button">
+          <Play size={16} />
+        </button>
+        <button className="model-switch" type="button" onClick={() => onProviderChange(provider === "codex" ? "claude" : "codex")}>
+          <span className="model-glyph">
+            <Code2 size={14} />
+          </span>
+          <ChevronDown size={14} />
+        </button>
+        <button className="icon-button" aria-label="Terminal" type="button">
+          <TerminalSquare size={16} />
+        </button>
+        <button className={`icon-button ${providerHealth === "Ready" ? "active" : ""}`} aria-label="Runtime status" type="button" onClick={onOpenSettings}>
+          <Info size={16} />
+        </button>
+        <button className="icon-button" aria-label="Sidebar" type="button">
+          <PanelLeft size={16} />
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function Composer({
+  activeProvider,
+  effort,
+  isRunning,
+  modeMenuOpen,
+  model,
+  projectMenuOpen,
+  prompt,
+  provider,
+  setEffort,
+  setModeMenuOpen,
+  setModel,
+  setProjectMenuOpen,
+  setPrompt,
+  submit
+}: {
+  activeProvider: { name: string; subtitle: string; model: string };
+  effort: "low" | "medium" | "high" | "max";
+  isRunning: boolean;
+  modeMenuOpen: boolean;
+  model: string;
+  projectMenuOpen: boolean;
+  prompt: string;
+  provider: ProviderId;
+  setEffort: (effort: "low" | "medium" | "high" | "max") => void;
+  setModeMenuOpen: (open: boolean) => void;
+  setModel: (model: string) => void;
+  setProjectMenuOpen: (open: boolean) => void;
+  setPrompt: (prompt: string) => void;
+  submit: (event?: FormEvent) => void;
+}) {
+  return (
+    <form className="codex-composer" onSubmit={submit}>
+      <textarea
+        aria-label="Message prompt"
+        placeholder="可向 Codex 询问任何事。输入 @ 使用插件或提及文件"
+        value={prompt}
+        onChange={(event) => setPrompt(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            submit();
+          }
+        }}
+      />
+
+      <div className="composer-controls">
+        <div className="composer-left-controls">
+          <button className="plain-plus" aria-label="Attach" type="button">
+            <Plus size={21} />
+          </button>
+          <button className="permission-chip" type="button">
+            <ShieldAlert size={15} />
+            完全访问权限
+            <ChevronDown size={14} />
+          </button>
+        </div>
+
+        <div className="composer-right-controls">
+          <input
+            aria-label="Model override"
+            aria-hidden="true"
+            className="hidden-model-input"
+            tabIndex={-1}
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            placeholder={activeProvider.name}
+          />
+          <button className="model-text" title={activeProvider.subtitle} type="button">
+            <span>▸</span>
+            {provider === "codex" ? activeProvider.model : "Claude"}
+          </button>
+          <button className="effort-chip" type="button" onClick={() => setEffort(effort === "high" ? "medium" : "high")}>
+            {effort === "high" ? "高" : "中"}
+            <ChevronDown size={13} />
+          </button>
+          <button className="round-action ghost" aria-label="Voice" type="button">
+            <Mic size={17} />
+          </button>
+          <button className="round-action send" aria-label="Send Message" disabled={!prompt.trim() || isRunning} type="submit">
+            {isRunning ? <span className="spinner" /> : <ArrowUp size={19} />}
+          </button>
+        </div>
+      </div>
+
+      <div className="context-row">
+        <button className="context-pill active" type="button" onClick={() => setProjectMenuOpen(!projectMenuOpen)}>
+          <Folder size={16} />
+          codingx
+          <ChevronDown size={13} />
+        </button>
+        <button className="context-pill" type="button" onClick={() => setModeMenuOpen(!modeMenuOpen)}>
+          <Laptop size={16} />
+          本地模式
+          <ChevronDown size={13} />
+        </button>
+        <button className="context-pill" type="button">
+          <GitBranch size={16} />
+          master
+          <ChevronDown size={13} />
+        </button>
+      </div>
+
+      {projectMenuOpen ? <ProjectMenu /> : null}
+      {modeMenuOpen ? <ModeMenu /> : null}
+    </form>
+  );
+}
+
+function ProjectMenu() {
+  return (
+    <div className="floating-menu project-menu">
+      <label className="menu-search">
+        <Search size={15} />
+        <input placeholder="搜索项目" />
+      </label>
+      <div className="menu-options">
+        {projects.map((project) => (
+          <button key={project} type="button">
+            <Folder size={16} />
+            <span>{project}</span>
+            {project === "codingx" ? <Check size={16} /> : null}
+          </button>
+        ))}
+      </div>
+      <div className="menu-divider" />
+      <button className="menu-bottom" type="button">
+        <FolderPlus size={16} />
+        添加新项目
+      </button>
+      <button className="menu-bottom" type="button">
+        <Archive size={16} />
+        不使用项目
+      </button>
+    </div>
+  );
+}
+
+function ModeMenu() {
+  return (
+    <div className="floating-menu mode-menu">
+      <p>启动模式</p>
+      <button type="button">
+        <Laptop size={16} />
+        在本地处理
+        <Check size={16} />
+      </button>
+      <button type="button">
+        <CornerUpRight size={16} />
+        新工作树
+      </button>
+      <button type="button">
+        <Bot size={16} />
+        云端
+      </button>
+      <div className="menu-divider" />
+      <button type="button">
+        <Gauge size={16} />
+        剩余额度
+        <ChevronDown size={15} />
+      </button>
+    </div>
+  );
+}
+
+function ChatDetailView({
+  activeProvider,
+  effort,
+  isRunning,
+  modeMenuOpen,
+  model,
+  projectMenuOpen,
+  prompt,
+  provider,
+  setEffort,
+  setModeMenuOpen,
+  setModel,
+  setProjectMenuOpen,
+  setPrompt,
+  submit,
+  title
+}: {
+  activeProvider: { name: string; subtitle: string; model: string };
+  effort: "low" | "medium" | "high" | "max";
+  isRunning: boolean;
+  modeMenuOpen: boolean;
+  model: string;
+  projectMenuOpen: boolean;
+  prompt: string;
+  provider: ProviderId;
+  setEffort: (effort: "low" | "medium" | "high" | "max") => void;
+  setModeMenuOpen: (open: boolean) => void;
+  setModel: (model: string) => void;
+  setProjectMenuOpen: (open: boolean) => void;
+  setPrompt: (prompt: string) => void;
+  submit: (event?: FormEvent) => void;
+  title: string;
+}) {
+  return (
+    <div className="chat-detail-shell">
+      <header className="chat-detail-header">
+        <h2>{title.replace(" ...", " chat")}</h2>
+        <button aria-label="Conversation options" className="chat-header-more" type="button">
+          <MoreHorizontal size={17} />
+        </button>
+      </header>
+
+      <section className="chat-detail-body">
+        <div className="detail-message-card">
+          <div className="code-pill">bash</div>
+          <pre>{`PATH=npm run typecheck\nPATH=npm run build`}</pre>
+          <button aria-label="Copy" type="button">
+            <Archive size={16} />
+          </button>
+        </div>
+        <p className="detail-copy">都通过了。构建里有来自 HeroUI Pro 打包产物的 Rollup/CSS warning，但不是本项目代码错误，build 最终成功。</p>
+        <div className="detail-review-bar">
+          <span>src/renderer/App.tsx</span>
+          <strong>+316 -0</strong>
+          <ChevronDown size={16} />
+        </div>
+        <div className="detail-review-bar">
+          <span>src/renderer/styles.css</span>
+          <strong>+117 -0</strong>
+          <ChevronDown size={16} />
+        </div>
+      </section>
+
+      <aside className="git-panel">
+        <h3>Git</h3>
+        <button type="button"><Archive size={17} />变更</button>
+        <button type="button"><Laptop size={17} />本地</button>
+        <button type="button"><GitBranch size={17} />master</button>
+        <button className="disabled" type="button"><Circle size={17} />提交</button>
+        <p>GitHub CLI 未通过身份验证</p>
+        <h3>后台任务</h3>
+        <button type="button"><TerminalSquare size={17} />NODE=~/.nvm/v...</button>
+      </aside>
+
+      <div className="detail-composer-wrap">
+        <Composer
+          activeProvider={activeProvider}
+          effort={effort}
+          isRunning={isRunning}
+          modeMenuOpen={modeMenuOpen}
+          model={model}
+          projectMenuOpen={projectMenuOpen}
+          prompt={prompt}
+          provider={provider}
+          setEffort={setEffort}
+          setModeMenuOpen={setModeMenuOpen}
+          setModel={setModel}
+          setProjectMenuOpen={setProjectMenuOpen}
+          setPrompt={setPrompt}
+          submit={submit}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -303,14 +790,107 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   const isError = message.status === "error";
 
   return (
-    <Card className={`message-card ${isUser ? "message-card-user" : ""} ${isError ? "message-card-error" : ""}`} variant={isUser ? "tertiary" : "default"}>
-      <Card.Header className="flex-row items-center justify-between gap-3 pb-1">
-        <Card.Title className="text-xs font-semibold">{isUser ? "You" : providerCopy[message.provider].name}</Card.Title>
-        {message.status === "streaming" ? <Chip size="sm">Streaming</Chip> : null}
-      </Card.Header>
-      <Card.Content>
-        <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
-      </Card.Content>
-    </Card>
+    <article className={`message-bubble ${isUser ? "user" : "assistant"} ${isError ? "error" : ""}`}>
+      <div className="message-meta">{isUser ? "你" : providerCopy[message.provider].name}</div>
+      <p>{message.content}</p>
+      {message.status === "streaming" ? <span className="streaming-dot">处理中</span> : null}
+    </article>
+  );
+}
+
+function SettingsView({ onBack }: { onBack: () => void }) {
+  const sidebarItems = [
+    [Settings, "常规"],
+    [Circle, "外观"],
+    [Clock3, "配置"],
+    [Gauge, "个性化"],
+    [Command, "键盘快捷键"],
+    [Box, "MCP 服务器"],
+    [History, "钩子"],
+    [Search, "连接"],
+    [GitBranch, "Git"],
+    [Laptop, "环境"],
+    [CornerUpRight, "工作树"],
+    [Bot, "浏览器"],
+    [Archive, "已归档对话"],
+    [Gauge, "使用情况和计费"]
+  ] as const;
+
+  return (
+    <div className="settings-screen">
+      <aside className="settings-sidebar">
+        <button className="settings-back" type="button" onClick={onBack}>
+          ← 返回应用
+        </button>
+        {sidebarItems.map(([Icon, label], index) => (
+          <button key={label} className={index === 0 ? "selected" : ""} type="button">
+            <Icon size={18} />
+            {label}
+          </button>
+        ))}
+      </aside>
+
+      <section className="settings-content">
+        <h2>常规</h2>
+        <section className="settings-group no-card">
+          <h3>工作模式</h3>
+          <p>选择 Codex 显示多少技术细节</p>
+          <div className="mode-cards">
+            <button className="selected" type="button">
+              <TerminalSquare size={20} />
+              <span>
+                <strong>适用于编程</strong>
+                <small>更具技术性的回复和控制</small>
+              </span>
+              <span className="radio selected" />
+            </button>
+            <button type="button">
+              <Bot size={20} />
+              <span>
+                <strong>适用于日常工作</strong>
+                <small>同样强大，技术细节更少</small>
+              </span>
+              <span className="radio" />
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-group">
+          <h3>权限</h3>
+          <SettingRow title="默认权限" description="默认情况下，Codex 可以读取并编辑其工作区中的文件。必要时，它可以请求额外的访问权限。" enabled />
+          <SettingRow title="自动审核" description="Codex 可以读取和编辑其工作区中的文件。Codex 会自动审核额外访问权限请求。" enabled />
+          <SettingRow title="完全访问权限" description="当 Codex 以完全访问权限运行时，无需你批准，即可编辑你的电脑上的任何文件并运行联网命令。" enabled />
+        </section>
+
+        <section className="settings-group">
+          <h3>常规</h3>
+          <SettingRow title="默认打开目标" description="默认打开文件和文件夹的位置" value="Zed" />
+          <SettingRow title="语言" description="应用 UI 语言" value="自动检测" />
+          <SettingRow title="在菜单栏中显示" description="关闭主窗口后，仍在 macOS 菜单栏中保留 Codex" enabled />
+          <SettingRow title="运行时防止系统休眠" description="在 Codex 运行对话时，让电脑保持唤醒状态" enabled />
+        </section>
+      </section>
+    </div>
+  );
+}
+
+function SettingRow({ title, description, enabled, value }: { title: string; description: string; enabled?: boolean; value?: string }) {
+  return (
+    <div className="setting-row">
+      <span>
+        <strong>{title}</strong>
+        <small>{description}</small>
+      </span>
+      {value ? (
+        <button className="select-value" type="button">
+          {value}
+          <ChevronDown size={15} />
+        </button>
+      ) : (
+        <button className={`switch ${enabled ? "on" : ""}`} aria-label={title} type="button">
+          <span />
+        </button>
+      )}
+    </div>
   );
 }
