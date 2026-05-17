@@ -1,9 +1,10 @@
 import { access } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
-import type { ChatChunk, ChatRequest, LocalSession, RuntimeStatus } from "../shared/agent.js";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import type { ChatChunk, ChatRequest, LocalSession, ProjectInfo, RuntimeStatus } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
+import { addProjectPath, listProjects } from "./project-store.js";
 import { scanLocalSessions } from "./session-scanner.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -68,6 +69,24 @@ ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
 
 ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
   return scanLocalSessions(options?.limit ?? 50);
+});
+
+ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {
+  return listProjects(process.cwd());
+});
+
+ipcMain.handle("projects:add-directory", async (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => {
+  const window = mainWindow;
+  const result = window
+    ? await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] })
+    : await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
+
+  if (result.canceled || !result.filePaths[0]) {
+    return { projects: await listProjects(process.cwd()), selectedPath: null };
+  }
+
+  const selectedPath = result.filePaths[0];
+  return { projects: await addProjectPath(selectedPath, process.cwd()), selectedPath };
 });
 
 async function hasNodePackage(packageName: string): Promise<boolean> {

@@ -49,3 +49,8 @@ export type LocalSession = {
   updatedAt: number;
   name: string | null;
 };
+
+export type ProjectInfo = {
+  path: string;
+  name: string;
+};

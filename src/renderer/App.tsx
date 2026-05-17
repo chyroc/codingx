@@ -31,7 +31,7 @@ import {
   Smartphone,
   TerminalSquare
 } from "lucide-react";
-import type { AgentMessage, ChatChunk, LocalSession, ProviderId, RuntimeStatus } from "../shared/agent";
+import type { AgentMessage, ChatChunk, LocalSession, ProjectInfo, ProviderId, RuntimeStatus } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -45,8 +45,6 @@ const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: 
     model: "5.5"
   }
 };
-
-const projects = ["codingx", "web-app", "my-cli", "local-agent", "deploy-cli"];
 
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
@@ -65,10 +63,12 @@ export function App() {
   const [sessions, setSessions] = useState<LocalSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
   const activeProvider = providerCopy[provider];
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
+  const projectOptions = useMemo(() => ensureCurrentProject(projects, cwd), [cwd, projects]);
 
   useEffect(() => {
     let active = true;
@@ -86,6 +86,16 @@ export function App() {
       setStatus(runtime);
       setCwd(runtime.cwd);
     });
+
+    if (codingx.listProjects) {
+      void codingx.listProjects()
+        .then((storedProjects) => {
+          if (active) setProjects(storedProjects);
+        })
+        .catch(() => {
+          if (active) setProjects([]);
+        });
+    }
 
     const scanLocalSessions = codingx.scanLocalSessions;
     if (scanLocalSessions) {
@@ -148,6 +158,24 @@ export function App() {
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
+  }
+
+  function selectProject(project: ProjectInfo) {
+    setCwd(project.path);
+    setProjectMenuOpen(false);
+    setModeMenuOpen(false);
+  }
+
+  async function addProjectDirectory() {
+    const result = await window.codingx?.addProjectDirectory?.();
+    if (!result) return;
+
+    setProjects(result.projects);
+    if (result.selectedPath) {
+      setCwd(result.selectedPath);
+      setProjectMenuOpen(false);
+      setModeMenuOpen(false);
+    }
   }
 
   if (settingsOpen) {
@@ -275,8 +303,12 @@ export function App() {
                 isRunning={isRunning}
                 modeMenuOpen={modeMenuOpen}
                 model={model}
+                onAddProjectDirectory={addProjectDirectory}
+                onSelectProject={selectProject}
                 projectName={compactCwd}
+                projectPath={cwd}
                 projectMenuOpen={projectMenuOpen}
+                projects={projectOptions}
                 prompt={prompt}
                 provider={provider}
                 setEffort={setEffort}
@@ -306,8 +338,12 @@ export function App() {
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
                   model={model}
+                  onAddProjectDirectory={addProjectDirectory}
+                  onSelectProject={selectProject}
                   projectName={compactCwd}
+                  projectPath={cwd}
                   projectMenuOpen={projectMenuOpen}
+                  projects={projectOptions}
                   prompt={prompt}
                   provider={provider}
                   setEffort={setEffort}
@@ -341,8 +377,12 @@ export function App() {
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
                   model={model}
+                  onAddProjectDirectory={addProjectDirectory}
+                  onSelectProject={selectProject}
                   projectName={compactCwd}
+                  projectPath={cwd}
                   projectMenuOpen={projectMenuOpen}
+                  projects={projectOptions}
                   prompt={prompt}
                   provider={provider}
                   setEffort={setEffort}
@@ -590,8 +630,12 @@ function Composer({
   isRunning,
   modeMenuOpen,
   model,
+  onAddProjectDirectory,
+  onSelectProject,
   projectName,
+  projectPath,
   projectMenuOpen,
+  projects,
   prompt,
   provider,
   setEffort,
@@ -606,8 +650,12 @@ function Composer({
   isRunning: boolean;
   modeMenuOpen: boolean;
   model: string;
+  onAddProjectDirectory: () => void;
+  onSelectProject: (project: ProjectInfo) => void;
   projectName: string;
+  projectPath: string;
   projectMenuOpen: boolean;
+  projects: ProjectInfo[];
   prompt: string;
   provider: ProviderId;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
@@ -689,13 +737,23 @@ function Composer({
         </button>
       </div>
 
-      {projectMenuOpen ? <ProjectMenu selectedProject={projectName} /> : null}
+      {projectMenuOpen ? <ProjectMenu projects={projects} selectedProjectPath={projectPath} onAddProjectDirectory={onAddProjectDirectory} onSelectProject={onSelectProject} /> : null}
       {modeMenuOpen ? <ModeMenu /> : null}
     </form>
   );
 }
 
-function ProjectMenu({ selectedProject }: { selectedProject: string }) {
+function ProjectMenu({
+  onAddProjectDirectory,
+  onSelectProject,
+  projects,
+  selectedProjectPath
+}: {
+  onAddProjectDirectory: () => void;
+  onSelectProject: (project: ProjectInfo) => void;
+  projects: ProjectInfo[];
+  selectedProjectPath: string;
+}) {
   return (
     <div className="floating-menu project-menu">
       <label className="menu-search">
@@ -704,15 +762,15 @@ function ProjectMenu({ selectedProject }: { selectedProject: string }) {
       </label>
       <div className="menu-options">
         {projects.map((project) => (
-          <button key={project} type="button">
+          <button key={project.path} title={project.path} type="button" onClick={() => onSelectProject(project)}>
             <Folder size={16} />
-            <span>{project}</span>
-            {project === selectedProject ? <Check size={16} /> : null}
+            <span>{project.name}</span>
+            {project.path === selectedProjectPath ? <Check size={16} /> : null}
           </button>
         ))}
       </div>
       <div className="menu-divider" />
-      <button className="menu-bottom" type="button">
+      <button className="menu-bottom" type="button" onClick={onAddProjectDirectory}>
         <FolderPlus size={16} />
         添加新项目
       </button>
@@ -757,8 +815,12 @@ function ChatDetailView({
   isRunning,
   modeMenuOpen,
   model,
+  onAddProjectDirectory,
+  onSelectProject,
   projectName,
+  projectPath,
   projectMenuOpen,
+  projects,
   prompt,
   provider,
   setEffort,
@@ -774,8 +836,12 @@ function ChatDetailView({
   isRunning: boolean;
   modeMenuOpen: boolean;
   model: string;
+  onAddProjectDirectory: () => void;
+  onSelectProject: (project: ProjectInfo) => void;
   projectName: string;
+  projectPath: string;
   projectMenuOpen: boolean;
+  projects: ProjectInfo[];
   prompt: string;
   provider: ProviderId;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
@@ -834,8 +900,12 @@ function ChatDetailView({
           isRunning={isRunning}
           modeMenuOpen={modeMenuOpen}
           model={model}
+          onAddProjectDirectory={onAddProjectDirectory}
+          onSelectProject={onSelectProject}
           projectName={projectName}
+          projectPath={projectPath}
           projectMenuOpen={projectMenuOpen}
+          projects={projects}
           prompt={prompt}
           provider={provider}
           setEffort={setEffort}
@@ -882,6 +952,20 @@ function formatRelativeTime(timestamp: number): string {
 
   const date = new Date(timestamp);
   return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function ensureCurrentProject(projects: ProjectInfo[], cwd: string): ProjectInfo[] {
+  const currentProject = projectInfoFromPath(cwd);
+  const hasCurrent = projects.some((project) => project.path === cwd);
+  return hasCurrent ? projects : [currentProject, ...projects];
+}
+
+function projectInfoFromPath(path: string): ProjectInfo {
+  const parts = path.split("/").filter(Boolean);
+  return {
+    path,
+    name: parts.at(-1) || path || "codingx"
+  };
 }
 
 function SettingsView({ onBack }: { onBack: () => void }) {
