@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, CheckCircle2, ChevronDown, Code2, Command, Folder, Loader2, PanelLeft, Send, Settings2, Sparkles, TerminalSquare } from "lucide-react";
+import { Button, Card, Chip, Input, ScrollShadow, Spinner, TextArea } from "@heroui/react";
+import { EmptyState, Segment } from "@heroui-pro/react";
 import type { AgentMessage, ChatChunk, ProviderId, RuntimeStatus } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; accent: string }> = {
@@ -58,14 +60,12 @@ export function App() {
     if (chunk.kind === "status" && !chunk.text) return;
 
     setMessages((current) => {
-      const role = chunk.kind === "assistant" ? "assistant" : chunk.kind === "tool" ? "tool" : chunk.kind === "error" ? "system" : "system";
+      const role = chunk.kind === "assistant" ? "assistant" : chunk.kind === "tool" ? "tool" : "system";
       const last = current[current.length - 1];
 
       if (chunk.kind === "assistant" && last?.role === "assistant" && last.status === "streaming" && last.provider === chunk.provider) {
         return current.map((message, index) =>
-          index === current.length - 1
-            ? { ...message, content: `${message.content}${chunk.text ?? ""}`, status: chunk.kind === "done" ? "complete" : "streaming" }
-            : message
+          index === current.length - 1 ? { ...message, content: `${message.content}${chunk.text ?? ""}` } : message
         );
       }
 
@@ -128,113 +128,159 @@ export function App() {
   }
 
   return (
-    <main className="app-shell">
-      <aside className="sidebar">
+    <main className="app-shell bg-background text-foreground">
+      <aside className="sidebar-panel border-separator bg-background/70">
         <div className="traffic-space" />
-        <div className="brand-row">
-          <div className="brand-mark">
+        <div className="flex items-center gap-3 px-2 pb-5">
+          <div className="grid size-9 place-items-center rounded-2xl bg-foreground text-background shadow-surface">
             <Command size={18} />
           </div>
           <div>
-            <h1>CodingX</h1>
-            <p>Local agent console</p>
+            <h1 className="text-sm font-semibold">CodingX</h1>
+            <p className="text-muted text-xs">Local agent console</p>
           </div>
         </div>
 
-        <nav className="nav-stack" aria-label="Providers">
-          <button className={`nav-item ${provider === "claude" ? "is-active" : ""}`} onClick={() => setProvider("claude")} type="button">
-            <Sparkles size={18} />
-            <span>Claude</span>
-            <span className="nav-status" />
-          </button>
-          <button className={`nav-item ${provider === "codex" ? "is-active" : ""}`} onClick={() => setProvider("codex")} type="button">
-            <TerminalSquare size={18} />
-            <span>Codex</span>
-            <span className="nav-status" />
-          </button>
-        </nav>
+        <Segment
+          aria-label="Provider"
+          className="provider-segment"
+          selectedKey={provider}
+          onSelectionChange={(key) => setProvider(String(key) as ProviderId)}
+        >
+          <Segment.Item id="claude">
+            <Sparkles size={15} />
+            Claude
+          </Segment.Item>
+          <Segment.Item id="codex">
+            <Segment.Separator />
+            <TerminalSquare size={15} />
+            Codex
+          </Segment.Item>
+        </Segment>
 
         <section className="sidebar-section">
           <p className="section-label">Workspace</p>
-          <label className="field compact-field">
-            <Folder size={15} />
-            <input value={cwd} onChange={(event) => setCwd(event.target.value)} aria-label="Workspace path" />
-          </label>
+          <Input
+            aria-label="Workspace path"
+            className="w-full text-xs"
+            placeholder="Workspace path"
+            value={cwd}
+            variant="secondary"
+            onChange={(event) => setCwd(event.target.value)}
+          />
+          <div className="flex items-center gap-2 px-1 text-xs text-muted">
+            <Folder size={14} />
+            <span className="truncate">cwd for both agents</span>
+          </div>
         </section>
 
-        <section className="sidebar-section bottom-section">
+        <section className="sidebar-section mt-auto">
           <p className="section-label">Runtime</p>
-          <div className="runtime-pill">
-            <CheckCircle2 size={15} />
-            <span>{providerHealth}</span>
-          </div>
+          <Chip color={providerHealth === "Ready" ? "success" : "warning"} size="sm" variant="soft">
+            <CheckCircle2 size={13} />
+            <Chip.Label>{providerHealth}</Chip.Label>
+          </Chip>
         </section>
       </aside>
 
-      <section className="content-area">
-        <header className="toolbar">
-          <div className="context-title">
-            <button className="icon-button" type="button" aria-label="Toggle Sidebar">
+      <section className="grid min-h-screen min-w-0 flex-1 grid-rows-[auto_auto_1fr_auto] gap-5 px-7 py-6">
+        <header className="flex items-center justify-between pt-2">
+          <div className="flex items-center gap-3">
+            <Button aria-label="Toggle Sidebar" isIconOnly variant="ghost">
               <PanelLeft size={18} />
-            </button>
+            </Button>
             <div>
-              <h2>{activeProvider.name}</h2>
-              <p>{activeProvider.subtitle}</p>
+              <h2 className="text-2xl font-semibold leading-none">{activeProvider.name}</h2>
+              <p className="text-muted mt-1 text-sm">{activeProvider.subtitle}</p>
             </div>
           </div>
 
-          <div className="toolbar-actions">
-            <div className="segmented-control" role="tablist" aria-label="Effort">
+          <div className="flex items-center gap-3">
+            <Segment
+              aria-label="Reasoning effort"
+              selectedKey={effort}
+              size="sm"
+              variant="ghost"
+              onSelectionChange={(key) => setEffort(String(key) as typeof effort)}
+            >
               {(["low", "medium", "high", "max"] as const).map((item) => (
-                <button key={item} className={effort === item ? "is-selected" : ""} onClick={() => setEffort(item)} type="button">
+                <Segment.Item key={item} id={item}>
                   {item}
-                </button>
+                </Segment.Item>
               ))}
-            </div>
-            <button className="icon-button" type="button" aria-label="Settings">
+            </Segment>
+            <Button aria-label="Settings" isIconOnly variant="outline">
               <Settings2 size={18} />
-            </button>
+            </Button>
           </div>
         </header>
 
-        <section className="hero-band" style={{ "--provider-accent": activeProvider.accent } as React.CSSProperties}>
-          <div>
-            <div className="eyebrow">
-              <Bot size={15} />
-              <span>{providerHealth}</span>
+        <Card className="hero-card" style={{ "--provider-accent": activeProvider.accent } as React.CSSProperties}>
+          <Card.Header className="flex-row items-start justify-between gap-6">
+            <div>
+              <Chip color={providerHealth === "Ready" ? "success" : "warning"} size="sm" variant="soft">
+                <Bot size={13} />
+                <Chip.Label>{providerHealth}</Chip.Label>
+              </Chip>
+              <Card.Title className="mt-3 text-2xl">Chat with local coding agents.</Card.Title>
+              <Card.Description className="mt-2 max-w-2xl text-sm">
+                Claude runs through the Agent SDK. Codex runs through the app-server protocol over local stdio.
+              </Card.Description>
             </div>
-            <h3>Chat with local coding agents.</h3>
-            <p>Claude runs through the Agent SDK. Codex runs through the app-server protocol over local stdio.</p>
-          </div>
-          <label className="model-field">
-            <Code2 size={16} />
-            <input value={model} onChange={(event) => setModel(event.target.value)} placeholder="Model override" aria-label="Model override" />
-            <ChevronDown size={16} />
-          </label>
-        </section>
+            <label className="flex min-w-[250px] items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2">
+              <Code2 className="text-muted" size={16} />
+              <Input
+                aria-label="Model override"
+                className="w-full"
+                placeholder="Model override"
+                value={model}
+                variant="secondary"
+                onChange={(event) => setModel(event.target.value)}
+              />
+              <ChevronDown className="text-muted" size={16} />
+            </label>
+          </Card.Header>
+        </Card>
 
-        <div className="transcript" ref={transcriptRef}>
+        <ScrollShadow ref={transcriptRef} className="min-h-0 overflow-y-auto px-1 py-1" hideScrollBar size={72}>
           {messages.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-icon">
-                <Sparkles size={24} />
-              </div>
-              <div className="starter-grid">
-                {starterPrompts.map((item) => (
-                  <button key={item} type="button" onClick={() => setPrompt(item)}>
-                    {item}
-                  </button>
-                ))}
-              </div>
+            <div className="flex h-full min-h-[320px] items-center justify-center">
+              <EmptyState className="w-full max-w-2xl rounded-2xl border border-dashed border-border bg-surface/60">
+                <EmptyState.Header>
+                  <EmptyState.Media variant="icon">
+                    <Sparkles size={24} />
+                  </EmptyState.Media>
+                  <EmptyState.Title>Start a Local Agent Thread</EmptyState.Title>
+                  <EmptyState.Description className="max-w-md">
+                    Pick Claude or Codex, then send a workspace-aware prompt.
+                  </EmptyState.Description>
+                </EmptyState.Header>
+                <EmptyState.Content className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
+                  {starterPrompts.map((item) => (
+                    <Button key={item} className="h-auto justify-start whitespace-normal text-left" variant="outline" onPress={() => setPrompt(item)}>
+                      {item}
+                    </Button>
+                  ))}
+                </EmptyState.Content>
+              </EmptyState>
             </div>
           ) : (
-            messages.map((message) => <MessageBubble key={message.id} message={message} />)
+            <div className="flex flex-col gap-3 pb-2">
+              {messages.map((message) => (
+                <MessageBubble key={message.id} message={message} />
+              ))}
+            </div>
           )}
-        </div>
+        </ScrollShadow>
 
-        <form className="composer" onSubmit={submit}>
-          <textarea
+        <form className="composer-card border-separator bg-surface" onSubmit={submit}>
+          <TextArea
+            aria-label="Message prompt"
+            className="min-h-12 flex-1"
+            placeholder={`Message ${activeProvider.name}`}
+            rows={2}
             value={prompt}
+            variant="secondary"
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
@@ -242,12 +288,10 @@ export function App() {
                 void submit();
               }
             }}
-            placeholder={`Message ${activeProvider.name}`}
-            aria-label="Message prompt"
           />
-          <button className="send-button" type="submit" disabled={!prompt.trim() || isRunning} aria-label="Send Message">
-            {isRunning ? <Loader2 className="spin" size={18} /> : <Send size={18} />}
-          </button>
+          <Button aria-label="Send Message" isDisabled={!prompt.trim() || isRunning} isIconOnly isPending={isRunning} type="submit">
+            {isRunning ? <Spinner color="current" size="sm" /> : <Send size={18} />}
+          </Button>
         </form>
       </section>
     </main>
@@ -255,13 +299,18 @@ export function App() {
 }
 
 function MessageBubble({ message }: { message: AgentMessage }) {
+  const isUser = message.role === "user";
+  const isError = message.status === "error";
+
   return (
-    <article className={`message ${message.role} ${message.status === "error" ? "is-error" : ""}`}>
-      <div className="message-meta">
-        <span>{message.role === "user" ? "You" : providerCopy[message.provider].name}</span>
-        {message.status === "streaming" ? <span>Streaming</span> : null}
-      </div>
-      <p>{message.content}</p>
-    </article>
+    <Card className={`message-card ${isUser ? "message-card-user" : ""} ${isError ? "message-card-error" : ""}`} variant={isUser ? "tertiary" : "default"}>
+      <Card.Header className="flex-row items-center justify-between gap-3 pb-1">
+        <Card.Title className="text-xs font-semibold">{isUser ? "You" : providerCopy[message.provider].name}</Card.Title>
+        {message.status === "streaming" ? <Chip size="sm">Streaming</Chip> : null}
+      </Card.Header>
+      <Card.Content>
+        <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
+      </Card.Content>
+    </Card>
   );
 }

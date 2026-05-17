@@ -19,6 +19,7 @@
     "@number-flow/react": "^0.6.0",
     "@openai/codex": "latest",
     "@openai/codex-sdk": "latest",
+    "@tailwindcss/vite": "^4.3.0",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "latest",
     "embla-carousel": "^8.6.0",
