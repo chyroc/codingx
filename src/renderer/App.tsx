@@ -57,7 +57,7 @@ export function App() {
   const [cwd, setCwd] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
-  const [projectMenuOpen, setProjectMenuOpen] = useState(true);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
@@ -134,6 +134,16 @@ export function App() {
     setSelectedSession(session);
     setProvider(session.provider);
     if (session.cwd) setCwd(session.cwd);
+    setSidebarMenuOpen(false);
+    setConversationMenuOpen(false);
+    setProjectMenuOpen(false);
+    setModeMenuOpen(false);
+  }
+
+  function startNewChat() {
+    setSelectedSession(null);
+    setMessages([]);
+    setPrompt("");
     setSidebarMenuOpen(false);
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
@@ -240,6 +250,7 @@ export function App() {
           setModeMenuOpen(false);
         }}
         onConversationSelect={selectSession}
+        onNewChat={startNewChat}
         onOpenSettings={openSettings}
         onSidebarMenuOpen={() => {
           setSidebarMenuOpen(!sidebarMenuOpen);
@@ -264,6 +275,7 @@ export function App() {
                 isRunning={isRunning}
                 modeMenuOpen={modeMenuOpen}
                 model={model}
+                projectName={compactCwd}
                 projectMenuOpen={projectMenuOpen}
                 prompt={prompt}
                 provider={provider}
@@ -294,6 +306,7 @@ export function App() {
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
                   model={model}
+                  projectName={compactCwd}
                   projectMenuOpen={projectMenuOpen}
                   prompt={prompt}
                   provider={provider}
@@ -328,6 +341,7 @@ export function App() {
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
                   model={model}
+                  projectName={compactCwd}
                   projectMenuOpen={projectMenuOpen}
                   prompt={prompt}
                   provider={provider}
@@ -365,6 +379,7 @@ function Sidebar({
   sidebarMenuOpen,
   onConversationMenuOpen,
   onOpenSettings,
+  onNewChat,
   onSidebarMenuOpen
 }: {
   activeSessionId: string | null;
@@ -374,22 +389,20 @@ function Sidebar({
   sessionsLoading: boolean;
   sidebarMenuOpen: boolean;
   onConversationMenuOpen: () => void;
+  onNewChat: () => void;
   onOpenSettings: () => void;
   onSidebarMenuOpen: () => void;
 }) {
   return (
     <aside className="codex-sidebar">
       <div className="window-lights" aria-hidden="true">
-        <span className="light red" />
-        <span className="light yellow" />
-        <span className="light green" />
         <PanelLeft size={15} />
         <span className="history-arrows">←</span>
         <span className="history-arrows muted">→</span>
       </div>
 
       <nav className="primary-nav" aria-label="Primary">
-        <button type="button">
+        <button type="button" onClick={onNewChat}>
           <Edit3 size={18} />
           新对话
         </button>
@@ -577,6 +590,7 @@ function Composer({
   isRunning,
   modeMenuOpen,
   model,
+  projectName,
   projectMenuOpen,
   prompt,
   provider,
@@ -592,6 +606,7 @@ function Composer({
   isRunning: boolean;
   modeMenuOpen: boolean;
   model: string;
+  projectName: string;
   projectMenuOpen: boolean;
   prompt: string;
   provider: ProviderId;
@@ -659,7 +674,7 @@ function Composer({
       <div className="context-row">
         <button className="context-pill active" type="button" onClick={() => setProjectMenuOpen(!projectMenuOpen)}>
           <Folder size={16} />
-          codingx
+          {projectName}
           <ChevronDown size={13} />
         </button>
         <button className="context-pill" type="button" onClick={() => setModeMenuOpen(!modeMenuOpen)}>
@@ -674,13 +689,13 @@ function Composer({
         </button>
       </div>
 
-      {projectMenuOpen ? <ProjectMenu /> : null}
+      {projectMenuOpen ? <ProjectMenu selectedProject={projectName} /> : null}
       {modeMenuOpen ? <ModeMenu /> : null}
     </form>
   );
 }
 
-function ProjectMenu() {
+function ProjectMenu({ selectedProject }: { selectedProject: string }) {
   return (
     <div className="floating-menu project-menu">
       <label className="menu-search">
@@ -692,7 +707,7 @@ function ProjectMenu() {
           <button key={project} type="button">
             <Folder size={16} />
             <span>{project}</span>
-            {project === "codingx" ? <Check size={16} /> : null}
+            {project === selectedProject ? <Check size={16} /> : null}
           </button>
         ))}
       </div>
@@ -742,6 +757,7 @@ function ChatDetailView({
   isRunning,
   modeMenuOpen,
   model,
+  projectName,
   projectMenuOpen,
   prompt,
   provider,
@@ -758,6 +774,7 @@ function ChatDetailView({
   isRunning: boolean;
   modeMenuOpen: boolean;
   model: string;
+  projectName: string;
   projectMenuOpen: boolean;
   prompt: string;
   provider: ProviderId;
@@ -817,6 +834,7 @@ function ChatDetailView({
           isRunning={isRunning}
           modeMenuOpen={modeMenuOpen}
           model={model}
+          projectName={projectName}
           projectMenuOpen={projectMenuOpen}
           prompt={prompt}
           provider={provider}

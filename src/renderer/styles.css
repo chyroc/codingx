@@ -78,28 +78,8 @@ button {
   align-items: center;
   gap: 13px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 8px 0 96px;
   color: #8b9095;
-}
-
-.light {
-  display: block;
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-}
-
-.red {
-  background: #ff5f57;
-}
-
-.yellow {
-  background: #febc2e;
-}
-
-.green {
-  background: #28c840;
 }
 
 .history-arrows {
