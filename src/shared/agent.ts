@@ -39,3 +39,13 @@ export type RuntimeStatus = {
   codex: boolean;
   cwd: string;
 };
+
+export type LocalSession = {
+  id: string;
+  provider: ProviderId;
+  cwd: string;
+  preview: string;
+  createdAt: number;
+  updatedAt: number;
+  name: string | null;
+};

@@ -284,6 +284,12 @@ button {
   margin-right: 24px;
 }
 
+.conversation-empty {
+  margin: 8px 10px 0 38px;
+  color: #9aa0a5;
+  font-size: 14px;
+}
+
 .conversation-menu-trigger {
   display: grid;
   width: 16px;

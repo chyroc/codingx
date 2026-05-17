@@ -31,7 +31,7 @@ import {
   Smartphone,
   TerminalSquare
 } from "lucide-react";
-import type { AgentMessage, ChatChunk, ProviderId, RuntimeStatus } from "../shared/agent";
+import type { AgentMessage, ChatChunk, LocalSession, ProviderId, RuntimeStatus } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -45,18 +45,6 @@ const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: 
     model: "5.5"
   }
 };
-
-const conversations = [
-  { title: "Build Electron Claude/Codex ...", time: "28 分", active: true },
-  { title: "Refactor auth middleware...", time: "40 分" },
-  { title: "Debug WebSocket reconnect", time: "46 分" },
-  { title: "移除本地代理提交", time: "1 小时" },
-  { title: "Fix streaming parser edge...", time: "1 小时" },
-  { title: "解释 SSH 自动发现原理", time: "1 小时" },
-  { title: "Add OAuth2 refresh flow...", time: "1 小时" },
-  { title: "Optimize bundle splitting...", time: "2 小时" },
-  { title: "Handle nil session state...", time: "2 小时" }
-];
 
 const projects = ["codingx", "web-app", "my-cli", "local-agent", "deploy-cli"];
 
@@ -74,21 +62,42 @@ export function App() {
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [selectedConversation, setSelectedConversation] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<LocalSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
   const activeProvider = providerCopy[provider];
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
 
   useEffect(() => {
+    let active = true;
+
     void window.codingx.runtimeStatus().then((runtime) => {
+      if (!active) return;
       setStatus(runtime);
       setCwd(runtime.cwd);
     });
 
-    return window.codingx.onChatChunk((chunk) => {
+    void window.codingx.scanLocalSessions({ limit: 50 })
+      .then((localSessions) => {
+        if (active) setSessions(localSessions);
+      })
+      .catch(() => {
+        if (active) setSessions([]);
+      })
+      .finally(() => {
+        if (active) setSessionsLoading(false);
+      });
+
+    const unsubscribe = window.codingx.onChatChunk((chunk) => {
       applyChunk(chunk);
     });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -106,6 +115,16 @@ export function App() {
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setSettingsOpen(true);
+  }
+
+  function selectSession(session: LocalSession) {
+    setSelectedSession(session);
+    setProvider(session.provider);
+    if (session.cwd) setCwd(session.cwd);
+    setSidebarMenuOpen(false);
+    setConversationMenuOpen(false);
+    setProjectMenuOpen(false);
+    setModeMenuOpen(false);
   }
 
   if (settingsOpen) {
@@ -192,8 +211,10 @@ export function App() {
   return (
     <main className="codex-shell">
       <Sidebar
-        activeConversation={selectedConversation}
+        activeSessionId={selectedSession?.id ?? null}
         conversationMenuOpen={conversationMenuOpen}
+        sessions={sessions}
+        sessionsLoading={sessionsLoading}
         sidebarMenuOpen={sidebarMenuOpen}
         onConversationMenuOpen={() => {
           setConversationMenuOpen(!conversationMenuOpen);
@@ -201,7 +222,7 @@ export function App() {
           setProjectMenuOpen(false);
           setModeMenuOpen(false);
         }}
-        onConversationSelect={setSelectedConversation}
+        onConversationSelect={selectSession}
         onOpenSettings={openSettings}
         onSidebarMenuOpen={() => {
           setSidebarMenuOpen(!sidebarMenuOpen);
@@ -219,7 +240,7 @@ export function App() {
         />
 
         <div className="chat-stage">
-            {selectedConversation ? (
+            {selectedSession ? (
               <ChatDetailView
                 activeProvider={activeProvider}
                 effort={effort}
@@ -245,7 +266,7 @@ export function App() {
                 }}
                 setPrompt={setPrompt}
                 submit={submit}
-                title={selectedConversation}
+                title={sessionTitle(selectedSession)}
               />
             ) : messages.length === 0 ? (
               <div className="empty-center">
@@ -319,17 +340,21 @@ export function App() {
 }
 
 function Sidebar({
-  activeConversation,
+  activeSessionId,
   conversationMenuOpen,
   onConversationSelect,
+  sessions,
+  sessionsLoading,
   sidebarMenuOpen,
   onConversationMenuOpen,
   onOpenSettings,
   onSidebarMenuOpen
 }: {
-  activeConversation: string | null;
+  activeSessionId: string | null;
   conversationMenuOpen: boolean;
-  onConversationSelect: (title: string) => void;
+  onConversationSelect: (session: LocalSession) => void;
+  sessions: LocalSession[];
+  sessionsLoading: boolean;
   sidebarMenuOpen: boolean;
   onConversationMenuOpen: () => void;
   onOpenSettings: () => void;
@@ -378,9 +403,17 @@ function Sidebar({
         </div>
         {sidebarMenuOpen ? <SidebarSortMenu /> : null}
         <div className="conversation-list">
-          {conversations.map((item, index) => (
-            <button key={item.title} className={item.title === activeConversation ? "selected" : ""} type="button" onClick={() => onConversationSelect(item.title)}>
-              <span className="conversation-title">{item.title}</span>
+          {sessionsLoading ? <p className="conversation-empty">加载本地对话...</p> : null}
+          {!sessionsLoading && sessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
+          {sessions.map((item, index) => (
+            <button
+              key={`${item.provider}-${item.id}`}
+              className={item.id === activeSessionId ? "selected" : ""}
+              title={`${item.provider}: ${item.cwd || item.id}`}
+              type="button"
+              onClick={() => onConversationSelect(item)}
+            >
+              <span className="conversation-title">{sessionTitle(item)}</span>
               {index === 0 ? (
                 <span className="conversation-menu-trigger" role="button" tabIndex={0} aria-label="对话菜单" onClick={(event) => { event.stopPropagation(); onConversationMenuOpen(); }}>
                   <CornerUpRight size={14} />
@@ -388,7 +421,7 @@ function Sidebar({
               ) : (
                 <CornerUpRight size={14} />
               )}
-              <span className="conversation-time">{item.time}</span>
+              <span className="conversation-time">{formatRelativeTime(item.updatedAt)}</span>
               {index === 0 ? <Circle className="conversation-dot" size={13} /> : null}
             </button>
           ))}
@@ -722,7 +755,7 @@ function ChatDetailView({
   return (
     <div className="chat-detail-shell">
       <header className="chat-detail-header">
-        <h2>{title.replace(" ...", " chat")}</h2>
+        <h2>{title}</h2>
         <button aria-label="Conversation options" className="chat-header-more" type="button">
           <MoreHorizontal size={17} />
         </button>
@@ -793,6 +826,27 @@ function MessageBubble({ message }: { message: AgentMessage }) {
       {message.status === "streaming" ? <span className="streaming-dot">处理中</span> : null}
     </article>
   );
+}
+
+function sessionTitle(session: LocalSession): string {
+  const fallback = session.cwd.split("/").filter(Boolean).at(-1) || `${session.provider} session`;
+  return session.name?.trim() || session.preview || fallback;
+}
+
+function formatRelativeTime(timestamp: number): string {
+  const diffMs = Math.max(0, Date.now() - timestamp);
+  const minutes = Math.floor(diffMs / 60000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} 天`;
+
+  const date = new Date(timestamp);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
 function SettingsView({ onBack }: { onBack: () => void }) {

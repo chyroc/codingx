@@ -2,8 +2,9 @@ import { access } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, ipcMain, shell } from "electron";
-import type { ChatChunk, ChatRequest, RuntimeStatus } from "../shared/agent.js";
+import type { ChatChunk, ChatRequest, LocalSession, RuntimeStatus } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
+import { scanLocalSessions } from "./session-scanner.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -63,6 +64,10 @@ ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
 ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
   const [claude, codex] = await Promise.all([hasNodePackage("@anthropic-ai/claude-agent-sdk"), hasNodePackage("@openai/codex")]);
   return { claude, codex, cwd: process.cwd() };
+});
+
+ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
+  return scanLocalSessions(options?.limit ?? 50);
 });
 
 async function hasNodePackage(packageName: string): Promise<boolean> {
