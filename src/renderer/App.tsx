@@ -216,7 +216,6 @@ export function App() {
           provider={provider}
           providerHealth={providerHealth}
           onProviderChange={setProvider}
-          onOpenSettings={openSettings}
         />
 
         <div className="chat-stage">
@@ -489,13 +488,11 @@ function ConversationMenu() {
 function TopBar({
   provider,
   providerHealth,
-  onProviderChange,
-  onOpenSettings
+  onProviderChange
 }: {
   provider: ProviderId;
   providerHealth: string;
   onProviderChange: (provider: ProviderId) => void;
-  onOpenSettings: () => void;
 }) {
   return (
     <header className="topbar">
@@ -513,7 +510,7 @@ function TopBar({
         <button className="icon-button" aria-label="Terminal" type="button">
           <TerminalSquare size={16} />
         </button>
-        <button className={`icon-button ${providerHealth === "Ready" ? "active" : ""}`} aria-label="Runtime status" type="button" onClick={onOpenSettings}>
+        <button className={`icon-button ${providerHealth === "Ready" ? "active" : ""}`} aria-label="Conversation details" type="button">
           <Info size={16} />
         </button>
         <button className="icon-button" aria-label="Sidebar" type="button">
