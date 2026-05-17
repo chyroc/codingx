@@ -123,6 +123,9 @@ button {
 }
 
 .chat-list-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-height: 0;
   padding-top: 72px;
 }
@@ -216,8 +219,14 @@ button {
 }
 
 .conversation-list {
-  display: grid;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
   gap: 1px;
+  overflow-y: auto;
+  padding-bottom: 16px;
+  scrollbar-width: thin;
 }
 
 .conversation-list button {
@@ -284,10 +293,11 @@ button {
 }
 
 .sidebar-footer {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: auto;
+  margin-top: 12px;
   padding: 0 10px;
 }
 
