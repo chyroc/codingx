@@ -5,7 +5,7 @@ declare global {
     codingx: {
       chat(request: ChatRequest): Promise<ChatResult>;
       runtimeStatus(): Promise<RuntimeStatus>;
-      scanLocalSessions(options?: { limit?: number }): Promise<LocalSession[]>;
+      scanLocalSessions?(options?: { limit?: number }): Promise<LocalSession[]>;
       onChatChunk(callback: (chunk: ChatChunk) => void): () => void;
     };
   }

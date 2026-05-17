@@ -72,25 +72,38 @@ export function App() {
 
   useEffect(() => {
     let active = true;
+    const codingx = window.codingx;
 
-    void window.codingx.runtimeStatus().then((runtime) => {
+    if (!codingx) {
+      setSessionsLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    void codingx.runtimeStatus().then((runtime) => {
       if (!active) return;
       setStatus(runtime);
       setCwd(runtime.cwd);
     });
 
-    void window.codingx.scanLocalSessions({ limit: 50 })
-      .then((localSessions) => {
-        if (active) setSessions(localSessions);
-      })
-      .catch(() => {
-        if (active) setSessions([]);
-      })
-      .finally(() => {
-        if (active) setSessionsLoading(false);
-      });
+    const scanLocalSessions = codingx.scanLocalSessions;
+    if (scanLocalSessions) {
+      void scanLocalSessions({ limit: 50 })
+        .then((localSessions) => {
+          if (active) setSessions(localSessions);
+        })
+        .catch(() => {
+          if (active) setSessions([]);
+        })
+        .finally(() => {
+          if (active) setSessionsLoading(false);
+        });
+    } else {
+      setSessionsLoading(false);
+    }
 
-    const unsubscribe = window.codingx.onChatChunk((chunk) => {
+    const unsubscribe = codingx.onChatChunk((chunk) => {
       applyChunk(chunk);
     });
 
@@ -190,6 +203,10 @@ export function App() {
     ]);
 
     try {
+      if (!window.codingx) {
+        throw new Error("Electron preload is unavailable. Restart the desktop app to use agents.");
+      }
+
       await window.codingx.chat({ provider, prompt: text, cwd, model: model.trim() || undefined, effort });
     } catch (error) {
       setMessages((current) => [
