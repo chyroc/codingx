@@ -1,0 +1,266 @@
+import { randomUUID } from "node:crypto";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { ChatRequest, ChatResult } from "../../shared/agent.js";
+import type { AgentAdapter, ChunkEmitter, JsonRpcMessage } from "./types.js";
+
+type PendingRequest = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+};
+
+class CodexAppServerClient {
+  private process?: ChildProcessWithoutNullStreams;
+  private nextId = 1;
+  private pending = new Map<number, PendingRequest>();
+  private initialized = false;
+  private streamEmitter?: ChunkEmitter;
+  private activeSessionId?: string;
+
+  async ensureStarted(emit: ChunkEmitter, sessionId: string): Promise<void> {
+    this.streamEmitter = emit;
+    this.activeSessionId = sessionId;
+
+    if (!this.process) {
+      this.process = spawn(join(process.cwd(), "node_modules", ".bin", "codex"), ["app-server", "--listen", "stdio://"], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          PATH: `${join(process.cwd(), "node_modules", ".bin")}:${process.env.PATH ?? ""}`
+        }
+      });
+
+      const stdout = createInterface({ input: this.process.stdout });
+      stdout.on("line", (line) => this.handleLine(line));
+      this.process.stderr.on("data", (data: Buffer) => {
+        this.emitStatus(String(data));
+      });
+      this.process.on("exit", (code) => {
+        this.initialized = false;
+        this.process = undefined;
+        this.emitStatus(`Codex app-server exited with code ${code ?? "unknown"}`);
+      });
+      this.process.on("error", (error) => {
+        this.rejectAll(error);
+        this.emitError(error.message);
+      });
+    }
+
+    if (!this.initialized) {
+      await this.request("initialize", {
+        clientInfo: {
+          name: "codingx",
+          title: "CodingX",
+          version: "0.1.0"
+        }
+      });
+      this.notify("initialized", {});
+      this.initialized = true;
+    }
+  }
+
+  async startThread(request: ChatRequest): Promise<string> {
+    const response = await this.request("thread/start", {
+      model: request.model || undefined,
+      cwd: request.cwd || process.cwd(),
+      approvalPolicy: "never",
+      sandbox: "read-only",
+      personality: "pragmatic",
+      serviceName: "codingx"
+    });
+    const thread = (response as { thread?: { id?: string } }).thread;
+    if (!thread?.id) throw new Error("Codex app-server did not return a thread id");
+    return thread.id;
+  }
+
+  async startTurn(threadId: string, request: ChatRequest): Promise<void> {
+    await this.request("turn/start", {
+      threadId,
+      input: [{ type: "text", text: request.prompt, text_elements: [] }],
+      cwd: request.cwd || process.cwd(),
+      approvalPolicy: "never",
+      sandboxPolicy: {
+        type: "workspaceWrite",
+        writableRoots: [request.cwd || process.cwd()],
+        networkAccess: true,
+        excludeTmpdirEnvVar: false,
+        excludeSlashTmp: false
+      },
+      model: request.model || undefined,
+      effort: request.effort === "max" ? "high" : request.effort || "medium",
+      personality: "pragmatic"
+    });
+  }
+
+  setEmitter(emit: ChunkEmitter, sessionId: string): void {
+    this.streamEmitter = emit;
+    this.activeSessionId = sessionId;
+  }
+
+  private request(method: string, params?: unknown): Promise<unknown> {
+    if (!this.process) return Promise.reject(new Error("Codex app-server process is not running"));
+
+    const id = this.nextId++;
+    const payload = JSON.stringify({ method, id, params });
+
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.process?.stdin.write(`${payload}\n`, (error) => {
+        if (error) {
+          this.pending.delete(id);
+          reject(error);
+        }
+      });
+    });
+  }
+
+  private notify(method: string, params?: unknown): void {
+    this.process?.stdin.write(`${JSON.stringify({ method, params })}\n`);
+  }
+
+  private handleLine(line: string): void {
+    if (!line.trim()) return;
+
+    let message: JsonRpcMessage;
+    try {
+      message = JSON.parse(line) as JsonRpcMessage;
+    } catch {
+      this.emitStatus(line);
+      return;
+    }
+
+    if (typeof message.id === "number" && this.pending.has(message.id)) {
+      const pending = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      if (message.error) {
+        pending?.reject(new Error(message.error.message || `Codex request ${message.id} failed`));
+      } else {
+        pending?.resolve(message.result);
+      }
+      return;
+    }
+
+    this.handleNotification(message);
+  }
+
+  private handleNotification(message: JsonRpcMessage): void {
+    const sessionId = this.activeSessionId || randomUUID();
+    const method = message.method || "notification";
+    const params = message.params as Record<string, unknown> | undefined;
+
+    if (method === "item/agentMessage/delta") {
+      const delta = params?.delta;
+      const text = typeof delta === "string" ? delta : JSON.stringify(delta ?? "");
+      this.streamEmitter?.({ sessionId, provider: "codex", kind: "assistant", text, raw: message });
+      return;
+    }
+
+    if (method === "item/completed") {
+      const item = params?.item as Record<string, unknown> | undefined;
+      const text = extractCodexItemText(item);
+      if (text) {
+        this.streamEmitter?.({ sessionId, provider: "codex", kind: item?.type === "agentMessage" ? "assistant" : "tool", text, raw: message });
+      }
+      return;
+    }
+
+    if (method === "turn/completed") {
+      this.streamEmitter?.({ sessionId, provider: "codex", kind: "done", raw: message });
+      return;
+    }
+
+    if (method === "error") {
+      const error = (params?.error as { message?: string } | undefined)?.message || "Codex app-server error";
+      this.emitError(error);
+      return;
+    }
+
+    if (method.includes("requestApproval")) {
+      this.streamEmitter?.({ sessionId, provider: "codex", kind: "tool", text: "Codex is waiting for an approval in the app-server protocol.", raw: message });
+      return;
+    }
+
+    this.streamEmitter?.({ sessionId, provider: "codex", kind: "status", text: method, raw: message });
+  }
+
+  private emitStatus(text: string): void {
+    this.streamEmitter?.({ sessionId: this.activeSessionId || randomUUID(), provider: "codex", kind: "status", text });
+  }
+
+  private emitError(text: string): void {
+    this.streamEmitter?.({ sessionId: this.activeSessionId || randomUUID(), provider: "codex", kind: "error", text });
+  }
+
+  private rejectAll(error: Error): void {
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
+  }
+}
+
+function extractCodexItemText(item?: Record<string, unknown>): string {
+  if (!item) return "";
+  if (typeof item.text === "string") return item.text;
+  if (typeof item.message === "string") return item.message;
+  if (typeof item.command === "string") return item.command;
+
+  const content = item.content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (!part || typeof part !== "object") return "";
+        const value = part as Record<string, unknown>;
+        return typeof value.text === "string" ? value.text : "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  return "";
+}
+
+const codexClient = new CodexAppServerClient();
+
+export class CodexAgentAdapter implements AgentAdapter {
+  async run(request: ChatRequest, emit: ChunkEmitter): Promise<ChatResult> {
+    const sessionId = request.sessionId ?? randomUUID();
+    let text = "";
+
+    const collectingEmitter: ChunkEmitter = (chunk) => {
+      if (chunk.kind === "assistant" && chunk.text) text += chunk.text;
+      emit(chunk);
+    };
+
+    try {
+      emit({ sessionId, provider: "codex", kind: "status", text: "Starting Codex app-server" });
+      await codexClient.ensureStarted(collectingEmitter, sessionId);
+      const threadId = await codexClient.startThread(request);
+      emit({ sessionId, provider: "codex", kind: "status", text: `Codex thread ${threadId}` });
+      return await new Promise<ChatResult>((resolve) => {
+        const timeout = setTimeout(() => {
+          resolve({ sessionId, provider: "codex", text: text.trim() });
+        }, 10 * 60 * 1000);
+
+        const finish: ChunkEmitter = (chunk) => {
+          collectingEmitter(chunk);
+          if (chunk.kind === "done") {
+            clearTimeout(timeout);
+            resolve({ sessionId, provider: "codex", text: text.trim() });
+          }
+        };
+
+        codexClient.setEmitter(finish, sessionId);
+        void codexClient.startTurn(threadId, request).catch((error: unknown) => {
+          clearTimeout(timeout);
+          const message = error instanceof Error ? error.message : String(error);
+          emit({ sessionId, provider: "codex", kind: "error", text: message });
+          resolve({ sessionId, provider: "codex", text: text.trim() });
+        });
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      emit({ sessionId, provider: "codex", kind: "error", text: message });
+      throw error;
+    }
+  }
+}

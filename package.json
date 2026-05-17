@@ -1,0 +1,46 @@
+{
+  "name": "codingx",
+  "version": "0.1.0",
+  "description": "Electron client for Claude Agent SDK and Codex app-server protocol.",
+  "type": "module",
+  "main": "dist-electron/main/main.js",
+  "scripts": {
+    "dev": "\"$npm_node_execpath\" ./node_modules/typescript/bin/tsc -p tsconfig.electron.json && \"$npm_node_execpath\" ./node_modules/concurrently/dist/bin/concurrently.js -k -s first -n renderer,electron \"\\\"$npm_node_execpath\\\" ./node_modules/vite/bin/vite.js --host 127.0.0.1\" \"\\\"$npm_node_execpath\\\" ./node_modules/wait-on/bin/wait-on tcp:5173 && VITE_DEV_SERVER_URL=http://127.0.0.1:5173 \\\"$npm_node_execpath\\\" ./node_modules/electron/cli.js .\"",
+    "build": "\"$npm_node_execpath\" ./node_modules/typescript/bin/tsc -p tsconfig.electron.json && \"$npm_node_execpath\" ./node_modules/vite/bin/vite.js build",
+    "build:electron": "\"$npm_node_execpath\" ./node_modules/typescript/bin/tsc -p tsconfig.electron.json",
+    "typecheck": "\"$npm_node_execpath\" ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.json && \"$npm_node_execpath\" ./node_modules/typescript/bin/tsc --noEmit -p tsconfig.electron.json",
+    "preview": "\"$npm_node_execpath\" ./node_modules/vite/bin/vite.js preview"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "latest",
+    "@heroui-pro/react": "^1.0.0-beta.4",
+    "@heroui/react": "^3.0.5",
+    "@heroui/styles": "^3.0.5",
+    "@number-flow/react": "^0.6.0",
+    "@openai/codex": "latest",
+    "@openai/codex-sdk": "latest",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "latest",
+    "embla-carousel": "^8.6.0",
+    "embla-carousel-react": "^8.6.0",
+    "lucide-react": "latest",
+    "motion": "^12.39.0",
+    "react": "latest",
+    "react-aria-components": "^1.17.0",
+    "react-dom": "latest",
+    "react-resizable-panels": "^4.11.1",
+    "recharts": "^3.8.1",
+    "tailwind-merge": "^3.6.0",
+    "tailwind-variants": "^3.2.2",
+    "tailwindcss": "^4.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "concurrently": "latest",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "wait-on": "latest"
+  }
+}
