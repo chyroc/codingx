@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { LocalSession, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
 
+const transcriptCache = new Map<string, { filePath: string; mtime: number; transcript: SessionTranscript | null }>();
+
 export function scanLocalSessions(limit = 50): LocalSession[] {
   const codex = scanCodexSessions(limit);
   const claude = scanClaudeSessions(limit);
@@ -14,7 +16,18 @@ export function loadSessionTranscript(sessionId: string, provider: ProviderId): 
   try {
     const filePath = findSessionFile(sessionId, provider);
     if (!filePath) return null;
-    return provider === "codex" ? parseCodexTranscript(filePath) : parseClaudeTranscript(filePath);
+    const mtime = statSync(filePath).mtimeMs;
+    const cacheKey = `${provider}:${sessionId}`;
+    const cached = transcriptCache.get(cacheKey);
+    if (cached && cached.filePath === filePath && cached.mtime === mtime) return cached.transcript;
+
+    const transcript = provider === "codex" ? parseCodexTranscript(filePath) : parseClaudeTranscript(filePath);
+    transcriptCache.set(cacheKey, { filePath, mtime, transcript });
+    if (transcriptCache.size > 20) {
+      const oldestKey = transcriptCache.keys().next().value;
+      if (oldestKey) transcriptCache.delete(oldestKey);
+    }
+    return transcript;
   } catch {
     return null;
   }
@@ -171,8 +184,17 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
     }
 
     if (data.type === "event_msg" && payload?.type === "agent_message" && typeof payload.message === "string") {
-      // Codex App treats commentary/status messages as the running trace, not as
-      // transcript replies. Keep them out of the conversation rendering.
+      const text = cleanTranscriptText(payload.message);
+      if (!text || isNoisyTranscriptText(text)) continue;
+      const turn = ensureTurn();
+      turn.items.push({
+        id: payload.id || `${turn.id}-item-${itemIndex++}`,
+        kind: "reasoning",
+        title: "推理",
+        text: trimLong(text, 5000),
+        status: "completed",
+        timestamp
+      });
       continue;
     }
 
@@ -652,7 +674,7 @@ function attachToolOutput(turn: SessionTurn, callId: string | undefined, output:
 function toolKind(name: string | undefined): SessionItem["kind"] {
   const normalized = (name || "").toLowerCase();
   if (normalized.includes("apply_patch") || normalized.includes("patch")) return "file_change";
-  if (normalized.includes("exec") || normalized.includes("bash") || normalized.includes("terminal") || normalized.includes("command")) return "command";
+  if (normalized.includes("exec") || normalized.includes("bash") || normalized.includes("terminal") || normalized.includes("command") || normalized.includes("stdin")) return "command";
   if (normalized.includes("agent") || normalized.includes("task")) return "subagent";
   return "tool";
 }
