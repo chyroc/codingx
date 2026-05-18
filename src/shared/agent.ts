@@ -50,6 +50,45 @@ export type LocalSession = {
   name: string | null;
 };
 
+export type SessionItemKind = "assistant" | "reasoning" | "tool" | "command" | "file_change" | "subagent" | "system";
+
+export type SessionItemStatus = "pending" | "running" | "completed" | "failed";
+
+export type SessionItem = {
+  id: string;
+  kind: SessionItemKind;
+  title: string;
+  text?: string;
+  input?: string;
+  output?: string;
+  status?: SessionItemStatus;
+  timestamp?: number;
+  toolName?: string;
+  callId?: string;
+  agentName?: string;
+  metadata?: Record<string, string | number | boolean | null>;
+};
+
+export type SessionTurn = {
+  id: string;
+  userText: string;
+  startedAt?: number;
+  completedAt?: number;
+  status: "running" | "completed";
+  items: SessionItem[];
+  finalAnswer?: string;
+};
+
+export type SessionTranscript = {
+  id: string;
+  provider: ProviderId;
+  cwd: string;
+  title: string;
+  createdAt?: number;
+  updatedAt?: number;
+  turns: SessionTurn[];
+};
+
 export type ProjectInfo = {
   path: string;
   name: string;

@@ -2,10 +2,10 @@ import { access } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { ChatChunk, ChatRequest, LocalSession, ProjectInfo, RuntimeStatus } from "../shared/agent.js";
+import type { ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
-import { scanLocalSessions } from "./session-scanner.js";
+import { loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -69,6 +69,10 @@ ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
 
 ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
   return scanLocalSessions(options?.limit ?? 50);
+});
+
+ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => {
+  return loadSessionTranscript(sessionId, provider);
 });
 
 ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {

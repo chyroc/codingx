@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Circle,
   Clock3,
+  Clipboard,
   Code2,
   Command,
   CornerUpRight,
@@ -31,7 +32,7 @@ import {
   Smartphone,
   TerminalSquare
 } from "lucide-react";
-import type { AgentMessage, ChatChunk, LocalSession, ProjectInfo, ProviderId, RuntimeStatus } from "../shared/agent";
+import type { AgentMessage, ChatChunk, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -63,6 +64,8 @@ export function App() {
   const [sessions, setSessions] = useState<LocalSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
+  const [selectedTranscript, setSelectedTranscript] = useState<SessionTranscript | null>(null);
+  const [transcriptLoading, setTranscriptLoading] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
@@ -126,6 +129,44 @@ export function App() {
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    let active = true;
+    const session = selectedSession;
+
+    if (!session) {
+      setSelectedTranscript(null);
+      setTranscriptLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    const loadSessionTranscript = window.codingx?.loadSessionTranscript;
+    if (!loadSessionTranscript) {
+      setSelectedTranscript(null);
+      setTranscriptLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setTranscriptLoading(true);
+    void loadSessionTranscript(session.id, session.provider)
+      .then((transcript) => {
+        if (active) setSelectedTranscript(transcript);
+      })
+      .catch(() => {
+        if (active) setSelectedTranscript(null);
+      })
+      .finally(() => {
+        if (active) setTranscriptLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedSession]);
 
   const providerHealth = useMemo(() => {
     if (!status) return "Checking";
@@ -328,6 +369,8 @@ export function App() {
                 setPrompt={setPrompt}
                 submit={submit}
                 title={sessionTitle(selectedSession)}
+                transcript={selectedTranscript}
+                transcriptLoading={transcriptLoading}
               />
             ) : messages.length === 0 ? (
               <div className="empty-center">
@@ -829,7 +872,9 @@ function ChatDetailView({
   setProjectMenuOpen,
   setPrompt,
   submit,
-  title
+  title,
+  transcript,
+  transcriptLoading
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
   effort: "low" | "medium" | "high" | "max";
@@ -851,47 +896,30 @@ function ChatDetailView({
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   title: string;
+  transcript: SessionTranscript | null;
+  transcriptLoading: boolean;
 }) {
+  const displayTitle = cleanSessionTitle(transcript?.title || title);
+  const turns = transcript?.turns ?? [];
+
   return (
     <div className="chat-detail-shell">
       <header className="chat-detail-header">
-        <h2>{title}</h2>
+        <h2>{displayTitle}</h2>
         <button aria-label="Conversation options" className="chat-header-more" type="button">
           <MoreHorizontal size={17} />
         </button>
       </header>
 
       <section className="chat-detail-body">
-        <div className="detail-message-card">
-          <div className="code-pill">bash</div>
-          <pre>{`PATH=npm run typecheck\nPATH=npm run build`}</pre>
-          <button aria-label="Copy" type="button">
-            <Archive size={16} />
-          </button>
-        </div>
-        <p className="detail-copy">都通过了。构建里有来自 HeroUI Pro 打包产物的 Rollup/CSS warning，但不是本项目代码错误，build 最终成功。</p>
-        <div className="detail-review-bar">
-          <span>src/renderer/App.tsx</span>
-          <strong>+316 -0</strong>
-          <ChevronDown size={16} />
-        </div>
-        <div className="detail-review-bar">
-          <span>src/renderer/styles.css</span>
-          <strong>+117 -0</strong>
-          <ChevronDown size={16} />
-        </div>
+        {transcriptLoading ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
+        {!transcriptLoading && turns.length === 0 ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
+        {turns.map((turn) => (
+          <SessionTurnView key={turn.id} turn={turn} />
+        ))}
       </section>
 
-      <aside className="git-panel">
-        <h3>Git</h3>
-        <button type="button"><Archive size={17} />变更</button>
-        <button type="button"><Laptop size={17} />本地</button>
-        <button type="button"><GitBranch size={17} />master</button>
-        <button className="disabled" type="button"><Circle size={17} />提交</button>
-        <p>GitHub CLI 未通过身份验证</p>
-        <h3>后台任务</h3>
-        <button type="button"><TerminalSquare size={17} />NODE=~/.nvm/v...</button>
-      </aside>
+      <SessionSidePanel transcript={transcript} />
 
       <div className="detail-composer-wrap">
         <Composer
@@ -933,10 +961,148 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   );
 }
 
+function SessionTurnView({ turn }: { turn: SessionTurn }) {
+  const toolItems = turn.items.filter((item) => item.kind !== "assistant");
+  const finalAnswer = turn.finalAnswer || turn.items.find((item) => item.kind === "assistant")?.text || "";
+  const completed = turn.status === "completed" && Boolean(finalAnswer);
+  const duration = formatDuration(turn.startedAt, turn.completedAt);
+
+  return (
+    <article className="session-turn">
+      <div className="user-query-row">
+        <div className="user-query-bubble">{turn.userText}</div>
+      </div>
+
+      {toolItems.length > 0 ? (
+        <details className="turn-tools" open={!completed}>
+          <summary>
+            <span>{completed ? `已处理 ${duration}` : "处理中"}</span>
+            <ChevronDown size={15} />
+          </summary>
+          <div className="tool-stack">
+            {toolItems.map((item) => (
+              <ToolCallCard key={item.id} item={item} />
+            ))}
+          </div>
+        </details>
+      ) : (
+        <div className="turn-divider"><span>{completed ? `已处理 ${duration}` : "处理中"}</span></div>
+      )}
+
+      {finalAnswer ? (
+        <section className="assistant-answer-block">
+          <div className="assistant-answer-text">{formatAnswerText(finalAnswer)}</div>
+          <div className="answer-actions">
+            <button aria-label="复制回复" title="复制回复" type="button" onClick={() => copyToClipboard(finalAnswer)}>
+              <Clipboard size={15} />
+            </button>
+            <button aria-label="赞" type="button"><span>♡</span></button>
+            <button aria-label="踩" type="button"><span>♡</span></button>
+            <button aria-label="派生" type="button"><CornerUpRight size={14} /></button>
+            <button aria-label="钩子" type="button"><Command size={14} /></button>
+          </div>
+        </section>
+      ) : null}
+    </article>
+  );
+}
+
+function ToolCallCard({ item }: { item: SessionItem }) {
+  const hasBody = Boolean(item.text || item.input || item.output);
+
+  return (
+    <details className={`tool-call-card ${item.status === "failed" ? "failed" : ""}`} open={item.status === "failed"}>
+      <summary>
+        <span className="tool-card-icon">{toolGlyph(item.kind)}</span>
+        <span className="tool-card-title">{item.title}</span>
+        <span className={`tool-status ${item.status || "completed"}`}>{statusCopy(item.status)}</span>
+        <ChevronDown size={15} />
+      </summary>
+      {hasBody ? (
+        <div className="tool-card-body">
+          {item.text ? <p>{item.text}</p> : null}
+          {item.input ? <pre>{item.input}</pre> : null}
+          {item.output ? <pre>{item.output}</pre> : null}
+        </div>
+      ) : null}
+    </details>
+  );
+}
+
+function SessionSidePanel({ transcript }: { transcript: SessionTranscript | null }) {
+  const turns = transcript?.turns ?? [];
+  const toolCount = turns.reduce((count, turn) => count + turn.items.filter((item) => item.kind !== "assistant").length, 0);
+  const completedCount = turns.filter((turn) => turn.status === "completed").length;
+
+  return (
+    <aside className="git-panel session-side-panel">
+      <h3>进度</h3>
+      <button type="button"><Check size={17} />读取本地 session</button>
+      <button type="button"><Check size={17} />解析 {turns.length || 0} 个 query</button>
+      <button type="button"><Check size={17} />渲染 {toolCount} 个工具调用</button>
+      <div className="side-divider" />
+      <h3>Git</h3>
+      <button type="button"><Archive size={17} />变更</button>
+      <button type="button"><Laptop size={17} />本地</button>
+      <button type="button"><GitBranch size={17} />master</button>
+      <button className="disabled" type="button"><Circle size={17} />提交</button>
+      <p>{completedCount > 0 ? `${completedCount} 个回复已完成` : "暂无完成回复"}</p>
+      <h3>来源</h3>
+      <button type="button"><TerminalSquare size={17} />{transcript?.provider || "local"}</button>
+    </aside>
+  );
+}
+
 function sessionTitle(session: LocalSession): string {
   const fallback = session.cwd.split("/").filter(Boolean).at(-1) || `${session.provider} session`;
   const title = cleanSessionTitle(session.name?.trim() || session.preview || fallback);
   return title || fallback;
+}
+
+function formatAnswerText(text: string) {
+  return text.split(/\n{2,}/).map((block, index) => {
+    const trimmed = block.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      const items = trimmed.split("\n").filter(Boolean);
+      return (
+        <ul key={index}>
+          {items.map((item, itemIndex) => (
+            <li key={itemIndex}>{item.replace(/^[-*]\s*/, "")}</li>
+          ))}
+        </ul>
+      );
+    }
+    return <p key={index}>{trimmed}</p>;
+  });
+}
+
+function copyToClipboard(text: string) {
+  void navigator.clipboard?.writeText(text);
+}
+
+function formatDuration(startedAt?: number, completedAt?: number): string {
+  if (!startedAt || !completedAt || completedAt < startedAt) return "";
+  const totalSeconds = Math.max(1, Math.round((completedAt - startedAt) / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes <= 0) return `${seconds}s`;
+  return `${minutes}m ${seconds}s`;
+}
+
+function toolGlyph(kind: SessionItem["kind"]): string {
+  if (kind === "command") return "›_";
+  if (kind === "file_change") return "+";
+  if (kind === "reasoning") return "··";
+  if (kind === "subagent") return "◇";
+  return "⌘";
+}
+
+function statusCopy(status?: SessionItem["status"]): string {
+  if (status === "failed") return "失败";
+  if (status === "running") return "运行中";
+  if (status === "pending") return "等待";
+  return "完成";
 }
 
 function cleanSessionTitle(title: string): string {

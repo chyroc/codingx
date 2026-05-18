@@ -1,13 +1,33 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { LocalSession } from "../shared/agent.js";
+import type { LocalSession, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
 
 export function scanLocalSessions(limit = 50): LocalSession[] {
   const codex = scanCodexSessions(limit);
   const claude = scanClaudeSessions(limit);
 
   return [...codex, ...claude].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+}
+
+export function loadSessionTranscript(sessionId: string, provider: ProviderId): SessionTranscript | null {
+  try {
+    const filePath = findSessionFile(sessionId, provider);
+    if (!filePath) return null;
+    return provider === "codex" ? parseCodexTranscript(filePath) : parseClaudeTranscript(filePath);
+  } catch {
+    return null;
+  }
+}
+
+function findSessionFile(sessionId: string, provider: ProviderId): string | null {
+  if (provider === "codex") {
+    const sessionsDir = join(homedir(), ".codex", "sessions");
+    return findJsonlFiles(sessionsDir, 5).find((file) => basename(file, ".jsonl").includes(sessionId)) ?? null;
+  }
+
+  const projectsDir = join(homedir(), ".claude", "projects");
+  return findJsonlFiles(projectsDir, 3).find((file) => basename(file, ".jsonl") === sessionId || basename(file, ".jsonl").includes(sessionId)) ?? null;
 }
 
 function scanCodexSessions(limit: number): LocalSession[] {
@@ -87,6 +107,176 @@ function parseCodexSession(filePath: string): LocalSession | null {
     createdAt: Number.isFinite(createdAt) ? createdAt : stat.birthtimeMs,
     updatedAt: stat.mtimeMs,
     name: null
+  };
+}
+
+function parseCodexTranscript(filePath: string): SessionTranscript | null {
+  const local = parseCodexSession(filePath);
+  if (!local) return null;
+
+  const turns: SessionTurn[] = [];
+  let current: SessionTurn | null = null;
+  let itemIndex = 0;
+  const lines = readFileSync(filePath, "utf-8").split("\n").filter(Boolean);
+
+  const ensureTurn = (userText = ""): SessionTurn => {
+    if (current) return current;
+    current = {
+      id: `turn-${turns.length + 1}`,
+      userText: userText || local.preview || "(user query)",
+      startedAt: local.createdAt,
+      status: "running",
+      items: []
+    };
+    turns.push(current);
+    return current;
+  };
+
+  for (const line of lines) {
+    let data: any;
+    try {
+      data = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    const payload = data.payload ?? data;
+    const timestamp = timestampMs(data.timestamp ?? payload?.timestamp ?? payload?.started_at ?? payload?.completed_at);
+
+    if (data.type === "event_msg" && payload?.type === "user_message" && typeof payload.message === "string") {
+      const text = cleanTranscriptText(payload.message);
+      if (!text) continue;
+      current = {
+        id: payload.turn_id || `turn-${turns.length + 1}`,
+        userText: text,
+        startedAt: timestamp,
+        status: "running",
+        items: []
+      };
+      turns.push(current);
+      continue;
+    }
+
+    if (data.type === "event_msg" && payload?.type === "task_started") {
+      const turn = ensureTurn();
+      if (timestamp) turn.startedAt = timestamp;
+      continue;
+    }
+
+    if (data.type === "event_msg" && payload?.type === "task_completed") {
+      const turn = ensureTurn();
+      turn.status = "completed";
+      turn.completedAt = timestamp || Date.now();
+      continue;
+    }
+
+    if (data.type === "event_msg" && payload?.type === "agent_message" && typeof payload.message === "string") {
+      const text = cleanTranscriptText(payload.message);
+      if (text) {
+        const turn = ensureTurn();
+        turn.items.push({
+          id: `${turn.id}-item-${itemIndex++}`,
+          kind: "assistant",
+          title: "阶段回复",
+          text: trimLong(text, 8000),
+          status: "completed",
+          timestamp
+        });
+      }
+      continue;
+    }
+
+    if (data.type === "event_msg" && payload?.type === "patch_apply_end") {
+      const turn = ensureTurn();
+      turn.items.push({
+        id: `${turn.id}-item-${itemIndex++}`,
+        kind: "file_change",
+        title: payload.success === false ? "补丁应用失败" : "应用补丁",
+        output: trimLong([payload.stdout, payload.stderr].filter(Boolean).join("\n") || summarizeChanges(payload.changes), 6000),
+        status: payload.success === false ? "failed" : "completed",
+        timestamp
+      });
+      continue;
+    }
+
+    if (data.type !== "response_item") continue;
+
+    if (payload?.role === "user" && Array.isArray(payload.content)) {
+      const text = extractCodexUserText(payload.content);
+      if (text && isUsefulCodexPreview(text) && (!current || current.items.length > 0 || current.finalAnswer)) {
+        current = {
+          id: `turn-${turns.length + 1}`,
+          userText: text,
+          startedAt: timestamp,
+          status: "running",
+          items: []
+        };
+        turns.push(current);
+      }
+      continue;
+    }
+
+    if (payload?.role === "assistant" && Array.isArray(payload.content)) {
+      const text = extractCodexAssistantText(payload.content);
+      if (text) {
+        const turn = ensureTurn();
+        turn.finalAnswer = text;
+        turn.status = "completed";
+        turn.completedAt = timestamp || turn.completedAt;
+      }
+      continue;
+    }
+
+    if (payload?.type === "reasoning") {
+      const text = trimLong(extractReasoningText(payload), 5000);
+      const turn = ensureTurn();
+      turn.items.push({
+        id: payload.id || `${turn.id}-item-${itemIndex++}`,
+        kind: "reasoning",
+        title: "推理",
+        text,
+        status: "completed",
+        timestamp
+      });
+      continue;
+    }
+
+    if (isCodexToolStart(payload)) {
+      const turn = ensureTurn();
+      turn.items.push({
+        id: payload.call_id || payload.id || `${turn.id}-item-${itemIndex++}`,
+        kind: toolKind(payload.name || payload.type),
+        title: toolTitle(payload.name || payload.type),
+        input: trimLong(stringifyUnknown(payload.arguments ?? payload.action ?? payload.query ?? payload.input), 6000),
+        status: "running",
+        toolName: payload.name || payload.type,
+        callId: payload.call_id || payload.id,
+        timestamp
+      });
+      continue;
+    }
+
+    if (isCodexToolOutput(payload)) {
+      const turn = ensureTurn();
+      attachToolOutput(turn, payload.call_id || payload.id, stringifyUnknown(payload.output ?? payload.result ?? payload), timestamp);
+    }
+  }
+
+  for (const turn of turns) {
+    const lastAssistant = [...turn.items].reverse().find((item) => item.kind === "assistant")?.text;
+    if (!turn.finalAnswer && lastAssistant) turn.finalAnswer = lastAssistant;
+    if (turn.finalAnswer) turn.status = "completed";
+    turn.items = turn.items.filter((item) => item.kind !== "assistant" || item.text !== turn.finalAnswer);
+  }
+
+  return {
+    id: local.id,
+    provider: "codex",
+    cwd: local.cwd,
+    title: local.name || local.preview,
+    createdAt: local.createdAt,
+    updatedAt: local.updatedAt,
+    turns
   };
 }
 
@@ -180,6 +370,140 @@ function parseClaudeSession(filePath: string): LocalSession | null {
   };
 }
 
+function parseClaudeTranscript(filePath: string): SessionTranscript | null {
+  const local = parseClaudeSession(filePath);
+  if (!local) return null;
+
+  const turns: SessionTurn[] = [];
+  let current: SessionTurn | null = null;
+  let itemIndex = 0;
+  const lines = readFileSync(filePath, "utf-8").split("\n").filter(Boolean);
+
+  const ensureTurn = (): SessionTurn => {
+    if (current) return current;
+    current = {
+      id: `turn-${turns.length + 1}`,
+      userText: local.preview || "(user query)",
+      startedAt: local.createdAt,
+      status: "running",
+      items: []
+    };
+    turns.push(current);
+    return current;
+  };
+
+  for (const line of lines) {
+    let data: any;
+    try {
+      data = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    const timestamp = timestampMs(data.timestamp);
+
+    if (data.type === "user" && data.message && !data.isMeta && !data.toolUseResult) {
+      const text = extractClaudeText(data.message.content);
+      if (!text) continue;
+      current = {
+        id: `turn-${turns.length + 1}`,
+        userText: text,
+        startedAt: timestamp,
+        status: "running",
+        items: []
+      };
+      turns.push(current);
+      continue;
+    }
+
+    if (data.type === "assistant" && data.message) {
+      const turn = ensureTurn();
+      const content = data.message.content;
+      if (!Array.isArray(content)) continue;
+
+      const textBlocks: string[] = [];
+      for (const block of content) {
+        if (!block || typeof block !== "object") continue;
+
+        if (block.type === "text" && typeof block.text === "string") {
+          const text = cleanTranscriptText(block.text);
+          if (text) textBlocks.push(text);
+          continue;
+        }
+
+        if (block.type === "thinking" && typeof block.thinking === "string") {
+          turn.items.push({
+            id: `${turn.id}-item-${itemIndex++}`,
+            kind: "reasoning",
+            title: "思考",
+            text: trimLong(cleanTranscriptText(block.thinking), 5000),
+            status: "completed",
+            timestamp
+          });
+          continue;
+        }
+
+        if (block.type === "tool_use") {
+          turn.items.push({
+            id: block.id || `${turn.id}-item-${itemIndex++}`,
+            kind: toolKind(block.name),
+            title: toolTitle(block.name),
+            input: trimLong(stringifyUnknown(block.input), 6000),
+            status: "running",
+            toolName: block.name,
+            callId: block.id,
+            timestamp
+          });
+          continue;
+        }
+
+        if (block.type === "tool_result") {
+          attachToolOutput(turn, block.tool_use_id, stringifyUnknown(block.content ?? block), timestamp);
+        }
+      }
+
+      if (textBlocks.length > 0) {
+        turn.finalAnswer = textBlocks.join("\n\n");
+        turn.completedAt = timestamp || turn.completedAt;
+        turn.status = "completed";
+      }
+      continue;
+    }
+
+    if (data.type === "attachment") {
+      const turn = ensureTurn();
+      const output = [data.stdout, data.stderr, data.content].filter(Boolean).join("\n") || stringifyUnknown(data);
+      if (data.toolUseID) {
+        attachToolOutput(turn, data.toolUseID, output, timestamp, data.exitCode === 0 || data.exitCode === undefined ? "completed" : "failed");
+      } else {
+        turn.items.push({
+          id: `${turn.id}-item-${itemIndex++}`,
+          kind: data.command ? "command" : "tool",
+          title: data.command ? "Bash" : data.type || "附件",
+          input: data.command,
+          output: trimLong(output, 6000),
+          status: data.exitCode === 0 || data.exitCode === undefined ? "completed" : "failed",
+          timestamp
+        });
+      }
+    }
+  }
+
+  for (const turn of turns) {
+    if (turn.finalAnswer) turn.status = "completed";
+  }
+
+  return {
+    id: local.id,
+    provider: "claude",
+    cwd: local.cwd,
+    title: local.name || local.preview,
+    createdAt: local.createdAt,
+    updatedAt: local.updatedAt,
+    turns
+  };
+}
+
 function extractClaudePreview(content: unknown): string {
   if (typeof content === "string") {
     const text = normalizePreview(content);
@@ -196,6 +520,150 @@ function extractClaudePreview(content: unknown): string {
   }
 
   return "";
+}
+
+function extractClaudeText(content: unknown): string {
+  if (typeof content === "string") return cleanTranscriptText(content);
+
+  if (Array.isArray(content)) {
+    return cleanTranscriptText(
+      content
+        .map((item) => (isRecord(item) && item.type === "text" && typeof item.text === "string" ? item.text : ""))
+        .filter(Boolean)
+        .join("\n\n")
+    );
+  }
+
+  return "";
+}
+
+function extractCodexUserText(content: unknown[]): string {
+  const parts: string[] = [];
+  for (const item of content) {
+    if (!isRecord(item)) continue;
+    if (item.type === "input_text" && typeof item.text === "string") {
+      parts.push(item.text);
+    } else if (typeof item.text === "string" && item.type !== "input_image") {
+      parts.push(item.text);
+    }
+  }
+  return normalizePreview(parts.join("\n"));
+}
+
+function extractCodexAssistantText(content: unknown[]): string {
+  const parts: string[] = [];
+  for (const item of content) {
+    if (!isRecord(item)) continue;
+    if (item.type === "output_text" && typeof item.text === "string") {
+      parts.push(item.text);
+    } else if (typeof item.text === "string" && item.type !== "input_text") {
+      parts.push(item.text);
+    }
+  }
+  return cleanTranscriptText(parts.join("\n\n"));
+}
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === "object" && value !== null;
+}
+
+function extractReasoningText(payload: any): string {
+  if (typeof payload.summary_text === "string") return cleanTranscriptText(payload.summary_text);
+  if (typeof payload.text === "string") return cleanTranscriptText(payload.text);
+  if (Array.isArray(payload.summary)) {
+    return cleanTranscriptText(payload.summary.map((item: any) => item?.text || item).filter(Boolean).join("\n"));
+  }
+  return "";
+}
+
+function isCodexToolStart(payload: any): boolean {
+  return Boolean(
+    payload &&
+      (payload.type === "function_call" ||
+        payload.type === "custom_tool_call" ||
+        payload.type === "web_search_call" ||
+        payload.type === "tool_search_call")
+  );
+}
+
+function isCodexToolOutput(payload: any): boolean {
+  return Boolean(
+    payload &&
+      (payload.type === "function_call_output" ||
+        payload.type === "custom_tool_call_output" ||
+        payload.type === "web_search_output" ||
+        payload.type === "tool_search_output")
+  );
+}
+
+function attachToolOutput(turn: SessionTurn, callId: string | undefined, output: string, timestamp?: number, status: SessionItem["status"] = "completed") {
+  const trimmed = trimLong(output, 7000);
+  const item = callId ? [...turn.items].reverse().find((candidate) => candidate.callId === callId || candidate.id === callId) : undefined;
+  if (item) {
+    item.output = [item.output, trimmed].filter(Boolean).join("\n");
+    item.status = status;
+    item.timestamp = timestamp || item.timestamp;
+    return;
+  }
+
+  turn.items.push({
+    id: `${turn.id}-tool-output-${turn.items.length}`,
+    kind: "tool",
+    title: "工具输出",
+    output: trimmed,
+    status,
+    callId,
+    timestamp
+  });
+}
+
+function toolKind(name: string | undefined): SessionItem["kind"] {
+  const normalized = (name || "").toLowerCase();
+  if (normalized.includes("apply_patch") || normalized.includes("patch")) return "file_change";
+  if (normalized.includes("exec") || normalized.includes("bash") || normalized.includes("terminal") || normalized.includes("command")) return "command";
+  if (normalized.includes("agent") || normalized.includes("task")) return "subagent";
+  return "tool";
+}
+
+function toolTitle(name: string | undefined): string {
+  if (!name) return "工具调用";
+  if (name === "functions.exec_command") return "Terminal";
+  if (name === "functions.write_stdin") return "Terminal output";
+  if (name === "apply_patch") return "Apply patch";
+  return name.replace(/^functions\./, "").replace(/^mcp__/, "").replace(/__/g, " / ");
+}
+
+function summarizeChanges(changes: unknown): string {
+  if (!changes || !Array.isArray(changes)) return "";
+  return changes.map((item) => stringifyUnknown(item)).join("\n");
+}
+
+function timestampMs(value: unknown): number | undefined {
+  if (typeof value === "number") return value > 10_000_000_000 ? value : value * 1000;
+  if (typeof value !== "string" || !value) return undefined;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function cleanTranscriptText(text: string): string {
+  return text.trim().replace(/\n{4,}/g, "\n\n\n");
+}
+
+function trimLong(text: string | undefined, maxLength: number): string {
+  if (!text) return "";
+  const cleaned = cleanTranscriptText(text);
+  if (cleaned.length <= maxLength) return cleaned;
+  return `${cleaned.slice(0, maxLength)}\n... 已截断 ${cleaned.length - maxLength} 个字符`;
+}
+
+function stringifyUnknown(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
 }
 
 function normalizePreview(text: string): string {
