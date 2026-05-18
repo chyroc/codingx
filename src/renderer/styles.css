@@ -556,12 +556,16 @@ button {
   font-size: 15px;
 }
 
+.model-text svg {
+  color: #8d9297;
+}
+
 .model-text.open,
 .model-text:hover {
   color: #202326;
 }
 
-.model-text span {
+.model-effort-inline {
   color: #8d9297;
 }
 
@@ -656,8 +660,25 @@ button {
 .provider-menu {
   top: 104px;
   right: 132px;
-  width: 170px;
+  width: 241px;
   padding: 8px;
+}
+
+.model-submenu {
+  top: 104px;
+  right: -117px;
+  width: 230px;
+  padding: 8px;
+}
+
+.codex-speed-submenu {
+  width: 274px;
+  right: -162px;
+}
+
+.claude-model-submenu {
+  width: 257px;
+  right: -145px;
 }
 
 .menu-search {
@@ -704,7 +725,7 @@ button {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) 18px;
   align-items: center;
-  min-height: 34px;
+  min-height: 33px;
   gap: 9px;
   padding: 0 3px;
   border: 0;
@@ -715,10 +736,35 @@ button {
   text-align: left;
 }
 
+.floating-menu button.active {
+  background: #f2f3f3;
+}
+
 .floating-menu button span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.floating-menu button .menu-copy {
+  display: grid;
+  gap: 2px;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.floating-menu button .menu-copy strong {
+  color: #26292c;
+  font-size: 15px;
+  font-weight: 520;
+  line-height: 1.15;
+}
+
+.floating-menu button .menu-copy small {
+  color: #8e9398;
+  font-size: 12px;
+  line-height: 1.25;
 }
 
 .floating-menu button:hover {
@@ -740,10 +786,16 @@ button {
 }
 
 .mode-menu p,
-.branch-menu p {
+.branch-menu p,
+.menu-kicker {
   margin: 4px 7px 2px;
   color: #9aa0a5;
   font-size: 14px;
+}
+
+.menu-kicker {
+  margin: 4px 4px 7px;
+  font-weight: 500;
 }
 
 .branch-menu p {

@@ -32,7 +32,8 @@ import {
   Settings,
   ShieldAlert,
   Smartphone,
-  TerminalSquare
+  TerminalSquare,
+  Zap
 } from "lucide-react";
 import type { AgentMessage, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
@@ -52,11 +53,40 @@ const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: 
 type SidebarOrganizeMode = "project" | "recentProject" | "time";
 type SidebarSortMode = "createdAt" | "updatedAt";
 type SidebarSubmenu = "organize" | "sort" | null;
+type CodexModelId = "gpt-5.5" | "gpt-5.4";
+type CodexSpeed = "standard" | "fast";
+type ClaudeModelId = "default" | "sonnet" | "sonnet-1m" | "haiku" | "opus-1m";
+type ModelSubmenu = "codexModel" | "codexSpeed" | "claudeModel" | null;
 type LiveActivity = {
   phase: "thinking" | "tool";
   text: string;
   updatedAt: number;
 };
+
+const effortOptions: Array<{ value: "low" | "medium" | "high" | "max"; label: string }> = [
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+  { value: "max", label: "超高" }
+];
+
+const codexModelOptions: Array<{ value: CodexModelId; label: string }> = [
+  { value: "gpt-5.5", label: "GPT-5.5" },
+  { value: "gpt-5.4", label: "GPT-5.4" }
+];
+
+const codexSpeedOptions: Array<{ value: CodexSpeed; label: string; description: string }> = [
+  { value: "standard", label: "标准", description: "默认速度，常规用量" },
+  { value: "fast", label: "快速", description: "1.5 倍速，用量增加" }
+];
+
+const claudeModelOptions: Array<{ value: ClaudeModelId; label: string }> = [
+  { value: "default", label: "default" },
+  { value: "sonnet", label: "sonnet" },
+  { value: "sonnet-1m", label: "Sonnet (1M context)" },
+  { value: "haiku", label: "Haiku" },
+  { value: "opus-1m", label: "Opus (1M context)" }
+];
 
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
@@ -65,7 +95,10 @@ export function App() {
   const [liveActivity, setLiveActivity] = useState<LiveActivity | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [cwd, setCwd] = useState("");
-  const [model, setModel] = useState("");
+  const [codexModel, setCodexModel] = useState<CodexModelId>("gpt-5.5");
+  const [codexSpeed, setCodexSpeed] = useState<CodexSpeed>("fast");
+  const [claudeModel, setClaudeModel] = useState<ClaudeModelId>("default");
+  const [claudeFast, setClaudeFast] = useState(false);
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -149,20 +182,21 @@ export function App() {
   }, [messages]);
 
   useEffect(() => {
-    if (!projectMenuOpen && !modeMenuOpen && !branchMenuOpen) return;
+    if (!projectMenuOpen && !modeMenuOpen && !branchMenuOpen && !providerMenuOpen) return;
 
     const closeContextMenus = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(".context-pill, .project-menu, .mode-menu, .branch-menu")) return;
+      if (target?.closest(".context-pill, .project-menu, .mode-menu, .branch-menu, .model-text, .provider-menu, .model-submenu")) return;
 
       setProjectMenuOpen(false);
       setModeMenuOpen(false);
       setBranchMenuOpen(false);
+      setProviderMenuOpen(false);
     };
 
     document.addEventListener("pointerdown", closeContextMenus, true);
     return () => document.removeEventListener("pointerdown", closeContextMenus, true);
-  }, [branchMenuOpen, modeMenuOpen, projectMenuOpen]);
+  }, [branchMenuOpen, modeMenuOpen, projectMenuOpen, providerMenuOpen]);
 
   useEffect(() => {
     let active = true;
@@ -452,7 +486,7 @@ export function App() {
         throw new Error("Electron preload is unavailable. Restart the desktop app to use agents.");
       }
 
-      await window.codingx.chat({ provider, prompt: text, cwd, model: model.trim() || undefined, effort });
+      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort });
     } catch (error) {
       setMessages((current) => [
         ...current,
@@ -516,10 +550,13 @@ export function App() {
                 branchName={branchName}
                 branches={branches}
                 branchesLoading={branchesLoading}
+                claudeFast={claudeFast}
+                claudeModel={claudeModel}
+                codexModel={codexModel}
+                codexSpeed={codexSpeed}
                 effort={effort}
                 isRunning={isRunning}
                 modeMenuOpen={modeMenuOpen}
-                model={model}
                 onAddProjectDirectory={addProjectDirectory}
                 onCreateBranch={createBranch}
                 onProviderChange={setProvider}
@@ -540,6 +577,10 @@ export function App() {
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
+                setClaudeFast={setClaudeFast}
+                setClaudeModel={setClaudeModel}
+                setCodexModel={setCodexModel}
+                setCodexSpeed={setCodexSpeed}
                 setEffort={setEffort}
                 setModeMenuOpen={(open) => {
                   setModeMenuOpen(open);
@@ -549,7 +590,6 @@ export function App() {
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
-                setModel={setModel}
                 setProjectMenuOpen={(open) => {
                   setProjectMenuOpen(open);
                   setModeMenuOpen(false);
@@ -584,10 +624,13 @@ export function App() {
                   branchName={branchName}
                   branches={branches}
                   branchesLoading={branchesLoading}
+                  claudeFast={claudeFast}
+                  claudeModel={claudeModel}
+                  codexModel={codexModel}
+                  codexSpeed={codexSpeed}
                   effort={effort}
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
-                  model={model}
                   onAddProjectDirectory={addProjectDirectory}
                   onCreateBranch={createBranch}
                   onProviderChange={setProvider}
@@ -608,6 +651,10 @@ export function App() {
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
+                  setClaudeFast={setClaudeFast}
+                  setClaudeModel={setClaudeModel}
+                  setCodexModel={setCodexModel}
+                  setCodexSpeed={setCodexSpeed}
                   setEffort={setEffort}
                   setModeMenuOpen={(open) => {
                     setModeMenuOpen(open);
@@ -617,7 +664,6 @@ export function App() {
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
-                  setModel={setModel}
                   setProjectMenuOpen={(open) => {
                     setProjectMenuOpen(open);
                     setModeMenuOpen(false);
@@ -652,10 +698,13 @@ export function App() {
                   branchName={branchName}
                   branches={branches}
                   branchesLoading={branchesLoading}
+                  claudeFast={claudeFast}
+                  claudeModel={claudeModel}
+                  codexModel={codexModel}
+                  codexSpeed={codexSpeed}
                   effort={effort}
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
-                  model={model}
                   onAddProjectDirectory={addProjectDirectory}
                   onCreateBranch={createBranch}
                   onProviderChange={setProvider}
@@ -676,6 +725,10 @@ export function App() {
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
+                  setClaudeFast={setClaudeFast}
+                  setClaudeModel={setClaudeModel}
+                  setCodexModel={setCodexModel}
+                  setCodexSpeed={setCodexSpeed}
                   setEffort={setEffort}
                   setModeMenuOpen={(open) => {
                     setModeMenuOpen(open);
@@ -685,7 +738,6 @@ export function App() {
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
-                  setModel={setModel}
                   setProjectMenuOpen={(open) => {
                     setProjectMenuOpen(open);
                     setModeMenuOpen(false);
@@ -1033,10 +1085,13 @@ function Composer({
   branchName,
   branches,
   branchesLoading,
+  claudeFast,
+  claudeModel,
+  codexModel,
+  codexSpeed,
   effort,
   isRunning,
   modeMenuOpen,
-  model,
   onAddProjectDirectory,
   onCreateBranch,
   onProviderChange,
@@ -1050,9 +1105,12 @@ function Composer({
   provider,
   providerMenuOpen,
   setBranchMenuOpen,
+  setClaudeFast,
+  setClaudeModel,
+  setCodexModel,
+  setCodexSpeed,
   setEffort,
   setModeMenuOpen,
-  setModel,
   setProjectMenuOpen,
   setProviderMenuOpen,
   setPrompt,
@@ -1064,10 +1122,13 @@ function Composer({
   branchName: string;
   branches: BranchInfo[];
   branchesLoading: boolean;
+  claudeFast: boolean;
+  claudeModel: ClaudeModelId;
+  codexModel: CodexModelId;
+  codexSpeed: CodexSpeed;
   effort: "low" | "medium" | "high" | "max";
   isRunning: boolean;
   modeMenuOpen: boolean;
-  model: string;
   onAddProjectDirectory: () => void;
   onCreateBranch: () => void;
   onProviderChange: (provider: ProviderId) => void;
@@ -1081,15 +1142,26 @@ function Composer({
   provider: ProviderId;
   providerMenuOpen: boolean;
   setBranchMenuOpen: (open: boolean) => void;
+  setClaudeFast: (fast: boolean) => void;
+  setClaudeModel: (model: ClaudeModelId) => void;
+  setCodexModel: (model: CodexModelId) => void;
+  setCodexSpeed: (speed: CodexSpeed) => void;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
   setModeMenuOpen: (open: boolean) => void;
-  setModel: (model: string) => void;
   setProjectMenuOpen: (open: boolean) => void;
   setProviderMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   compact?: boolean;
 }) {
+  const [modelSubmenu, setModelSubmenu] = useState<ModelSubmenu>(null);
+  const displayModel = provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel);
+  const displayEffort = effortLabel(effort);
+
+  useEffect(() => {
+    if (!providerMenuOpen) setModelSubmenu(null);
+  }, [providerMenuOpen]);
+
   return (
     <form className={`codex-composer ${compact ? "compact-composer" : ""}`} onSubmit={submit}>
       <textarea
@@ -1118,22 +1190,10 @@ function Composer({
         </div>
 
         <div className="composer-right-controls">
-          <input
-            aria-label="Model override"
-            aria-hidden="true"
-            className="hidden-model-input"
-            tabIndex={-1}
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-            placeholder={activeProvider.name}
-          />
           <button className={`model-text ${providerMenuOpen ? "open" : ""}`} title={activeProvider.subtitle} type="button" onClick={() => setProviderMenuOpen(!providerMenuOpen)}>
-            <span>▸</span>
-            {provider === "codex" ? activeProvider.model : "Claude"}
-            <ChevronDown size={13} />
-          </button>
-          <button className="effort-chip" type="button" onClick={() => setEffort(effort === "high" ? "medium" : "high")}>
-            {effort === "high" ? "高" : "中"}
+            <Zap size={14} />
+            {displayModel}
+            <span className="model-effort-inline">{displayEffort}</span>
             <ChevronDown size={13} />
           </button>
           <button className="round-action ghost" aria-label="Voice" type="button">
@@ -1172,11 +1232,20 @@ function Composer({
       ) : null}
       {providerMenuOpen ? (
         <ProviderMenu
+          activeSubmenu={modelSubmenu}
+          claudeFast={claudeFast}
+          claudeModel={claudeModel}
+          codexModel={codexModel}
+          codexSpeed={codexSpeed}
+          effort={effort}
           provider={provider}
-          onProviderChange={(nextProvider) => {
-            onProviderChange(nextProvider);
-            setProviderMenuOpen(false);
-          }}
+          onProviderChange={onProviderChange}
+          onSelectClaudeFast={setClaudeFast}
+          onSelectClaudeModel={setClaudeModel}
+          onSelectCodexModel={setCodexModel}
+          onSelectCodexSpeed={setCodexSpeed}
+          onSelectEffort={setEffort}
+          onSubmenuChange={setModelSubmenu}
         />
       ) : null}
     </form>
@@ -1292,20 +1361,161 @@ function BranchMenu({
   );
 }
 
-function ProviderMenu({ provider, onProviderChange }: { provider: ProviderId; onProviderChange: (provider: ProviderId) => void }) {
+function ProviderMenu({
+  activeSubmenu,
+  claudeFast,
+  claudeModel,
+  codexModel,
+  codexSpeed,
+  effort,
+  provider,
+  onProviderChange,
+  onSelectClaudeFast,
+  onSelectClaudeModel,
+  onSelectCodexModel,
+  onSelectCodexSpeed,
+  onSelectEffort,
+  onSubmenuChange
+}: {
+  activeSubmenu: ModelSubmenu;
+  claudeFast: boolean;
+  claudeModel: ClaudeModelId;
+  codexModel: CodexModelId;
+  codexSpeed: CodexSpeed;
+  effort: "low" | "medium" | "high" | "max";
+  provider: ProviderId;
+  onProviderChange: (provider: ProviderId) => void;
+  onSelectClaudeFast: (fast: boolean) => void;
+  onSelectClaudeModel: (model: ClaudeModelId) => void;
+  onSelectCodexModel: (model: CodexModelId) => void;
+  onSelectCodexSpeed: (speed: CodexSpeed) => void;
+  onSelectEffort: (effort: "low" | "medium" | "high" | "max") => void;
+  onSubmenuChange: (submenu: ModelSubmenu) => void;
+}) {
+  const providerSubmenu = provider === "codex" ? "codexModel" : "claudeModel";
+
   return (
-    <div className="floating-menu provider-menu">
-      <button type="button" onClick={() => onProviderChange("codex")}>
-        <Code2 size={16} />
-        <span>Codex</span>
-        {provider === "codex" ? <Check size={16} /> : null}
-      </button>
-      <button type="button" onClick={() => onProviderChange("claude")}>
-        <Bot size={16} />
-        <span>Claude</span>
-        {provider === "claude" ? <Check size={16} /> : null}
-      </button>
-    </div>
+    <>
+      <div className="floating-menu provider-menu model-menu-main">
+        <p className="menu-kicker">智能体</p>
+        <button
+          className={provider === "codex" ? "active" : ""}
+          type="button"
+          onClick={() => {
+            onProviderChange("codex");
+            onSubmenuChange(null);
+          }}
+          onMouseEnter={() => onSubmenuChange(null)}
+        >
+          <Code2 size={16} />
+          <span>Codex</span>
+          {provider === "codex" ? <Check size={16} /> : null}
+        </button>
+        <button
+          className={provider === "claude" ? "active" : ""}
+          type="button"
+          onClick={() => {
+            onProviderChange("claude");
+            onSubmenuChange(null);
+          }}
+          onMouseEnter={() => onSubmenuChange(null)}
+        >
+          <Bot size={16} />
+          <span>Claude</span>
+          {provider === "claude" ? <Check size={16} /> : null}
+        </button>
+
+        <div className="menu-divider" />
+        <p className="menu-kicker">智能</p>
+        {effortOptions.map((option) => (
+          <button key={option.value} type="button" onClick={() => onSelectEffort(option.value)} onMouseEnter={() => onSubmenuChange(null)}>
+            <span />
+            <span>{option.label}</span>
+            {effort === option.value ? <Check size={16} /> : null}
+          </button>
+        ))}
+
+        <div className="menu-divider" />
+        <button
+          className={activeSubmenu === providerSubmenu ? "active" : ""}
+          type="button"
+          onClick={() => onSubmenuChange(activeSubmenu === providerSubmenu ? null : providerSubmenu)}
+          onMouseEnter={() => onSubmenuChange(providerSubmenu)}
+        >
+          {provider === "codex" ? <Zap size={16} /> : <Bot size={16} />}
+          <span>{provider === "codex" ? codexModelFullLabel(codexModel) : claudeModelLabel(claudeModel)}</span>
+          <ChevronRight size={15} />
+        </button>
+        {provider === "codex" ? (
+          <button
+            className={activeSubmenu === "codexSpeed" ? "active" : ""}
+            type="button"
+            onClick={() => onSubmenuChange(activeSubmenu === "codexSpeed" ? null : "codexSpeed")}
+            onMouseEnter={() => onSubmenuChange("codexSpeed")}
+          >
+            <Gauge size={16} />
+            <span>速度</span>
+            <ChevronRight size={15} />
+          </button>
+        ) : (
+          <button type="button" onClick={() => onSelectClaudeFast(!claudeFast)} onMouseEnter={() => onSubmenuChange(null)}>
+            <Zap size={16} />
+            <span className="menu-copy">
+              <strong>Fast</strong>
+              <small>{claudeFast ? "已开启，更快响应" : "关闭，常规响应"}</small>
+            </span>
+            {claudeFast ? <Check size={16} /> : null}
+          </button>
+        )}
+      </div>
+
+      {activeSubmenu === "codexModel" ? (
+        <div className="floating-menu model-submenu codex-model-submenu">
+          <p className="menu-kicker">模型</p>
+          {codexModelOptions.map((option) => (
+            <button key={option.value} type="button" onClick={() => onSelectCodexModel(option.value)}>
+              <Zap size={16} />
+              <span>{option.label}</span>
+              {codexModel === option.value ? <Check size={16} /> : null}
+            </button>
+          ))}
+          <button type="button">
+            <span />
+            <span>其他模型</span>
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      ) : null}
+
+      {activeSubmenu === "codexSpeed" ? (
+        <div className="floating-menu model-submenu codex-speed-submenu">
+          <p className="menu-kicker">速度</p>
+          {codexSpeedOptions.map((option) => (
+            <button key={option.value} type="button" onClick={() => onSelectCodexSpeed(option.value)}>
+              <span />
+              <span className="menu-copy">
+                <strong>{option.label}</strong>
+                <small>{option.description}</small>
+              </span>
+              {codexSpeed === option.value ? <Check size={16} /> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {activeSubmenu === "claudeModel" ? (
+        <div className="floating-menu model-submenu claude-model-submenu">
+          <p className="menu-kicker">Claude 模型</p>
+          {claudeModelOptions.map((option) => (
+            <button key={option.value} type="button" onClick={() => onSelectClaudeModel(option.value)}>
+              <Bot size={16} />
+              <span>{option.label}</span>
+              {claudeModel === option.value ? <Check size={16} /> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -1315,10 +1525,13 @@ function ChatDetailView({
   branchName,
   branches,
   branchesLoading,
+  claudeFast,
+  claudeModel,
+  codexModel,
+  codexSpeed,
   effort,
   isRunning,
   modeMenuOpen,
-  model,
   onAddProjectDirectory,
   onCreateBranch,
   onProviderChange,
@@ -1332,9 +1545,12 @@ function ChatDetailView({
   provider,
   providerMenuOpen,
   setBranchMenuOpen,
+  setClaudeFast,
+  setClaudeModel,
+  setCodexModel,
+  setCodexSpeed,
   setEffort,
   setModeMenuOpen,
-  setModel,
   setProjectMenuOpen,
   setProviderMenuOpen,
   setPrompt,
@@ -1351,10 +1567,13 @@ function ChatDetailView({
   branchName: string;
   branches: BranchInfo[];
   branchesLoading: boolean;
+  claudeFast: boolean;
+  claudeModel: ClaudeModelId;
+  codexModel: CodexModelId;
+  codexSpeed: CodexSpeed;
   effort: "low" | "medium" | "high" | "max";
   isRunning: boolean;
   modeMenuOpen: boolean;
-  model: string;
   onAddProjectDirectory: () => void;
   onCreateBranch: () => void;
   onProviderChange: (provider: ProviderId) => void;
@@ -1368,9 +1587,12 @@ function ChatDetailView({
   provider: ProviderId;
   providerMenuOpen: boolean;
   setBranchMenuOpen: (open: boolean) => void;
+  setClaudeFast: (fast: boolean) => void;
+  setClaudeModel: (model: ClaudeModelId) => void;
+  setCodexModel: (model: CodexModelId) => void;
+  setCodexSpeed: (speed: CodexSpeed) => void;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
   setModeMenuOpen: (open: boolean) => void;
-  setModel: (model: string) => void;
   setProjectMenuOpen: (open: boolean) => void;
   setProviderMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
@@ -1465,10 +1687,13 @@ function ChatDetailView({
           branchName={branchName}
           branches={branches}
           branchesLoading={branchesLoading}
+          claudeFast={claudeFast}
+          claudeModel={claudeModel}
+          codexModel={codexModel}
+          codexSpeed={codexSpeed}
           effort={effort}
           isRunning={isRunning}
           modeMenuOpen={modeMenuOpen}
-          model={model}
           onAddProjectDirectory={onAddProjectDirectory}
           onCreateBranch={onCreateBranch}
           onProviderChange={onProviderChange}
@@ -1482,9 +1707,12 @@ function ChatDetailView({
           provider={provider}
           providerMenuOpen={providerMenuOpen}
           setBranchMenuOpen={setBranchMenuOpen}
+          setClaudeFast={setClaudeFast}
+          setClaudeModel={setClaudeModel}
+          setCodexModel={setCodexModel}
+          setCodexSpeed={setCodexSpeed}
           setEffort={setEffort}
           setModeMenuOpen={setModeMenuOpen}
-          setModel={setModel}
           setProjectMenuOpen={setProjectMenuOpen}
           setProviderMenuOpen={setProviderMenuOpen}
           setPrompt={setPrompt}
@@ -1652,6 +1880,31 @@ function SessionSidePanel({ transcript }: { transcript: SessionTranscript | null
       <button type="button"><TerminalSquare size={17} />{transcript?.provider || "local"}</button>
     </aside>
   );
+}
+
+function requestModel(provider: ProviderId, codexModel: CodexModelId, claudeModel: ClaudeModelId): string | undefined {
+  if (provider === "codex") return codexModel;
+  return claudeModel === "default" ? undefined : claudeModel;
+}
+
+function codexModelLabel(model: CodexModelId): string {
+  return model === "gpt-5.4" ? "5.4" : "5.5";
+}
+
+function codexModelFullLabel(model: CodexModelId): string {
+  return codexModelOptions.find((option) => option.value === model)?.label ?? "GPT-5.5";
+}
+
+function claudeModelLabel(model: ClaudeModelId): string {
+  if (model === "sonnet-1m") return "Sonnet 1M";
+  if (model === "opus-1m") return "Opus 1M";
+  if (model === "haiku") return "Haiku";
+  if (model === "sonnet") return "Sonnet";
+  return "Claude";
+}
+
+function effortLabel(effort: "low" | "medium" | "high" | "max"): string {
+  return effortOptions.find((option) => option.value === effort)?.label ?? "高";
 }
 
 function sessionTitle(session: LocalSession): string {
