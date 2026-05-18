@@ -65,7 +65,7 @@ export function App() {
   const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
   const [selectedTranscript, setSelectedTranscript] = useState<SessionTranscript | null>(null);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
-  const [detailPanelOpen, setDetailPanelOpen] = useState(true);
+  const [detailPanelOpen, setDetailPanelOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
@@ -179,7 +179,7 @@ export function App() {
     setSelectedSession(session);
     setProvider(session.provider);
     if (session.cwd) setCwd(session.cwd);
-    setDetailPanelOpen(true);
+    setDetailPanelOpen(false);
     setSidebarMenuOpen(false);
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
@@ -473,6 +473,15 @@ function Sidebar({
   onOpenSettings: () => void;
   onSidebarMenuOpen: () => void;
 }) {
+  const [visibleSessionCount, setVisibleSessionCount] = useState(10);
+  const visibleSessions = sessions.slice(0, visibleSessionCount);
+  const hasHiddenSessions = visibleSessionCount < sessions.length;
+  const canCollapseSessions = visibleSessionCount > 10;
+
+  useEffect(() => {
+    setVisibleSessionCount(10);
+  }, [sessions]);
+
   return (
     <aside className="codex-sidebar">
       <div className="window-lights" aria-hidden="true">
@@ -515,7 +524,7 @@ function Sidebar({
         <div className="conversation-list">
           {sessionsLoading ? <p className="conversation-empty">加载本地对话...</p> : null}
           {!sessionsLoading && sessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
-          {sessions.map((item, index) => {
+          {visibleSessions.map((item, index) => {
             const isCurrent = index === 0;
             return (
             <button
@@ -536,6 +545,20 @@ function Sidebar({
             );
           })}
         </div>
+        {!sessionsLoading && (hasHiddenSessions || canCollapseSessions) ? (
+          <div className="conversation-list-controls">
+          {!sessionsLoading && hasHiddenSessions ? (
+            <button className="conversation-list-toggle" type="button" onClick={() => setVisibleSessionCount((count) => Math.min(count + 10, sessions.length))}>
+              展开显示
+            </button>
+          ) : null}
+          {!sessionsLoading && canCollapseSessions ? (
+            <button className="conversation-list-toggle" type="button" onClick={() => setVisibleSessionCount(10)}>
+              折叠显示
+            </button>
+          ) : null}
+          </div>
+        ) : null}
         {conversationMenuOpen ? <ConversationMenu /> : null}
       </section>
 
@@ -975,6 +998,7 @@ function SessionTurnView({ turn }: { turn: SessionTurn }) {
   const completed = turn.status === "completed" && Boolean(finalAnswer);
   const duration = formatDuration(turn.startedAt, turn.completedAt);
   const userText = cleanDisplayText(turn.userText);
+  const answerTime = formatClockTime(turn.completedAt || turn.startedAt);
 
   return (
     <article className="session-turn">
@@ -1005,10 +1029,7 @@ function SessionTurnView({ turn }: { turn: SessionTurn }) {
             <button aria-label="复制回复" title="复制回复" type="button" onClick={() => copyToClipboard(finalAnswer)}>
               <Clipboard size={15} />
             </button>
-            <button aria-label="赞" type="button"><span>♡</span></button>
-            <button aria-label="踩" type="button"><span>♡</span></button>
-            <button aria-label="派生" type="button"><CornerUpRight size={14} /></button>
-            <button aria-label="钩子" type="button"><Command size={14} /></button>
+            {answerTime ? <span className="answer-time">{answerTime}</span> : null}
           </div>
         </section>
       ) : null}
@@ -1138,6 +1159,15 @@ function startCaseSkillName(name: string): string {
 
 function copyToClipboard(text: string) {
   void navigator.clipboard?.writeText(text);
+}
+
+function formatClockTime(timestamp?: number): string {
+  if (!timestamp) return "";
+  return new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).format(new Date(timestamp));
 }
 
 function formatDuration(startedAt?: number, completedAt?: number): string {
