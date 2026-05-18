@@ -1,13 +1,16 @@
 import { access } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "../shared/agent.js";
+import type { BranchInfo, ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
 import { loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const execFileAsync = promisify(execFile);
 
 let mainWindow: BrowserWindow | undefined;
 
@@ -93,6 +96,20 @@ ipcMain.handle("projects:add-directory", async (): Promise<{ projects: ProjectIn
   return { projects: await addProjectPath(selectedPath, process.cwd()), selectedPath };
 });
 
+ipcMain.handle("branches:list", async (_event, cwd: string): Promise<BranchInfo[]> => {
+  return listGitBranches(cwd);
+});
+
+ipcMain.handle("branches:checkout", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
+  await checkoutGitBranch(cwd, branch);
+  return listGitBranches(cwd);
+});
+
+ipcMain.handle("branches:create", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
+  await createGitBranch(cwd, branch);
+  return listGitBranches(cwd);
+});
+
 async function hasNodePackage(packageName: string): Promise<boolean> {
   try {
     const packageJsonPath = join(process.cwd(), "node_modules", packageName, "package.json");
@@ -101,4 +118,33 @@ async function hasNodePackage(packageName: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function listGitBranches(cwd: string): Promise<BranchInfo[]> {
+  try {
+    const [{ stdout: branchOutput }, { stdout: currentOutput }] = await Promise.all([
+      execFileAsync("git", ["branch", "--format=%(refname:short)"], { cwd, timeout: 5000 }),
+      execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 5000 })
+    ]);
+    const currentBranch = String(currentOutput).trim();
+    return String(branchOutput)
+      .split("\n")
+      .map((branch) => branch.trim())
+      .filter(Boolean)
+      .map((branch) => ({ name: branch, current: branch === currentBranch }));
+  } catch {
+    return [];
+  }
+}
+
+async function checkoutGitBranch(cwd: string, branch: string): Promise<void> {
+  const cleanBranch = branch.trim();
+  if (!cleanBranch) throw new Error("Branch name is required.");
+  await execFileAsync("git", ["checkout", cleanBranch], { cwd, timeout: 10000 });
+}
+
+async function createGitBranch(cwd: string, branch: string): Promise<void> {
+  const cleanBranch = branch.trim();
+  if (!cleanBranch) throw new Error("Branch name is required.");
+  await execFileAsync("git", ["checkout", "-b", cleanBranch], { cwd, timeout: 10000 });
 }

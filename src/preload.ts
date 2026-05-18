@@ -1,11 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatChunk, ChatRequest, ChatResult, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "./shared/agent.js";
+import type { BranchInfo, ChatChunk, ChatRequest, ChatResult, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "./shared/agent.js";
 
 contextBridge.exposeInMainWorld("codingx", {
   chat: (request: ChatRequest): Promise<ChatResult> => ipcRenderer.invoke("agent:chat", request),
   runtimeStatus: (): Promise<RuntimeStatus> => ipcRenderer.invoke("agent:runtime-status"),
   listProjects: (): Promise<ProjectInfo[]> => ipcRenderer.invoke("projects:list"),
   addProjectDirectory: (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => ipcRenderer.invoke("projects:add-directory"),
+  listBranches: (cwd: string): Promise<BranchInfo[]> => ipcRenderer.invoke("branches:list", cwd),
+  checkoutBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => ipcRenderer.invoke("branches:checkout", cwd, branch),
+  createBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => ipcRenderer.invoke("branches:create", cwd, branch),
   scanLocalSessions: (options?: { limit?: number }): Promise<LocalSession[]> => ipcRenderer.invoke("sessions:scan-local", options),
   loadSessionTranscript: (sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => ipcRenderer.invoke("sessions:load-transcript", sessionId, provider),
   onChatChunk: (callback: (chunk: ChatChunk) => void) => {

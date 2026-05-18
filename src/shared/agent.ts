@@ -93,3 +93,8 @@ export type ProjectInfo = {
   path: string;
   name: string;
 };
+
+export type BranchInfo = {
+  name: string;
+  current: boolean;
+};
