@@ -149,6 +149,22 @@ export function App() {
   }, [messages]);
 
   useEffect(() => {
+    if (!projectMenuOpen && !modeMenuOpen && !branchMenuOpen) return;
+
+    const closeContextMenus = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".context-pill, .project-menu, .mode-menu, .branch-menu")) return;
+
+      setProjectMenuOpen(false);
+      setModeMenuOpen(false);
+      setBranchMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeContextMenus, true);
+    return () => document.removeEventListener("pointerdown", closeContextMenus, true);
+  }, [branchMenuOpen, modeMenuOpen, projectMenuOpen]);
+
+  useEffect(() => {
     let active = true;
     const session = selectedSession;
 
