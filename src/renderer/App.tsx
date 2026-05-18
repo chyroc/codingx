@@ -527,38 +527,38 @@ function Sidebar({
           {visibleSessions.map((item, index) => {
             const isCurrent = index === 0;
             return (
-            <button
-              key={`${item.provider}-${item.id}`}
-              className={`${item.id === activeSessionId ? "selected" : ""} ${isCurrent ? "current" : ""}`}
-              title={`${item.provider}: ${item.cwd || item.id}`}
-              type="button"
-              onClick={() => onConversationSelect(item)}
-            >
-              <span className="conversation-title">{sessionTitle(item)}</span>
-              {isCurrent ? (
-                <span className="conversation-dot" aria-hidden="true" />
-              ) : (
-                <CornerUpRight size={14} />
-              )}
-              {isCurrent ? null : <span className="conversation-time">{formatRelativeTime(item.updatedAt)}</span>}
-            </button>
+              <button
+                key={`${item.provider}-${item.id}`}
+                className={`${item.id === activeSessionId ? "selected" : ""} ${isCurrent ? "current" : ""}`}
+                title={`${item.provider}: ${item.cwd || item.id}`}
+                type="button"
+                onClick={() => onConversationSelect(item)}
+              >
+                <span className="conversation-title">{sessionTitle(item)}</span>
+                {isCurrent ? (
+                  <span className="conversation-dot" aria-hidden="true" />
+                ) : (
+                  <CornerUpRight size={14} />
+                )}
+                {isCurrent ? null : <span className="conversation-time">{formatRelativeTime(item.updatedAt)}</span>}
+              </button>
             );
           })}
-        </div>
-        {!sessionsLoading && (hasHiddenSessions || canCollapseSessions) ? (
-          <div className="conversation-list-controls">
           {!sessionsLoading && hasHiddenSessions ? (
-            <button className="conversation-list-toggle" type="button" onClick={() => setVisibleSessionCount((count) => Math.min(count + 10, sessions.length))}>
+            <button
+              className="conversation-list-toggle"
+              type="button"
+              onClick={() => setVisibleSessionCount((count) => Math.min(count + 10, sessions.length))}
+            >
               展开显示
             </button>
           ) : null}
-          {!sessionsLoading && canCollapseSessions ? (
+          {!sessionsLoading && !hasHiddenSessions && canCollapseSessions ? (
             <button className="conversation-list-toggle" type="button" onClick={() => setVisibleSessionCount(10)}>
               折叠显示
             </button>
           ) : null}
-          </div>
-        ) : null}
+        </div>
         {conversationMenuOpen ? <ConversationMenu /> : null}
       </section>
 

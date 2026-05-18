@@ -314,20 +314,13 @@ button {
   margin-right: 0;
 }
 
-.conversation-list-controls {
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 auto;
-  gap: 0;
-  padding: 0 17px 6px 42px;
-}
-
-.conversation-list-controls .conversation-list-toggle {
+.conversation-list .conversation-list-toggle {
   display: flex;
   width: fit-content;
   height: 31px;
   align-items: center;
   justify-content: flex-start;
+  grid-template-columns: none;
   margin-top: 2px;
   padding: 0;
   border-radius: 7px;
@@ -336,7 +329,7 @@ button {
   font-weight: 520;
 }
 
-.conversation-list-controls .conversation-list-toggle:hover {
+.conversation-list .conversation-list-toggle:hover {
   background: transparent;
   color: #5f656b;
 }
