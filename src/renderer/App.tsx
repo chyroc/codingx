@@ -720,7 +720,7 @@ function Composer({
       </div>
 
       <div className="context-row">
-        <button className="context-pill active" type="button" onClick={() => setProjectMenuOpen(!projectMenuOpen)}>
+        <button className={`context-pill ${projectMenuOpen ? "open" : ""}`} type="button" onClick={() => setProjectMenuOpen(!projectMenuOpen)}>
           <Folder size={16} />
           {projectName}
           <ChevronDown size={13} />
