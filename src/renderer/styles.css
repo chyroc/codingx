@@ -127,23 +127,25 @@ button {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding-top: 72px;
+  padding-top: 73px;
 }
 
 .chat-list-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px 11px;
-  color: #a0a4a8;
+  height: 26px;
+  padding: 0 18px 0 17px;
+  color: #a7aaad;
   font-size: 16px;
-  font-weight: 520;
+  font-weight: 500;
 }
 
 .chat-list-heading div {
   display: flex;
-  gap: 17px;
-  color: #979ca1;
+  align-items: center;
+  gap: 19px;
+  color: #989da1;
 }
 
 .heading-icon {
@@ -223,25 +225,29 @@ button {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
   overflow-y: auto;
-  padding-bottom: 16px;
+  padding: 8px 17px 16px 42px;
   scrollbar-width: thin;
 }
 
 .conversation-list button {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 15px auto;
+  grid-template-columns: minmax(0, 1fr) 14px 43px;
   align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 10px 0 38px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 0 0 1px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
-  color: #33373b;
+  color: #2f3337;
   text-align: left;
+}
+
+.conversation-list button.current {
+  grid-template-columns: minmax(0, 1fr) 16px;
 }
 
 .conversation-list button.selected {
@@ -251,30 +257,45 @@ button {
 .conversation-title {
   overflow: hidden;
   font-size: 16px;
-  font-weight: 430;
+  font-weight: 450;
+  line-height: 34px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .conversation-time,
 .conversation-list svg {
-  color: #8f9499;
+  color: #91969b;
+}
+
+.conversation-time {
+  justify-self: end;
+  font-size: 15px;
+  line-height: 34px;
+  white-space: nowrap;
+}
+
+.conversation-list button > svg {
+  justify-self: center;
+  stroke-width: 1.6px;
 }
 
 .conversation-dot {
-  position: absolute;
-  right: 12px;
-  color: #8b9095 !important;
-  fill: transparent;
-  stroke-width: 2.5px;
+  display: block;
+  justify-self: end;
+  width: 13px;
+  height: 13px;
+  margin-right: 0;
+  border: 2px solid #8d9297;
+  border-radius: 999px;
 }
 
 .conversation-list button.selected .conversation-time {
-  margin-right: 24px;
+  margin-right: 0;
 }
 
 .conversation-empty {
-  margin: 8px 10px 0 38px;
+  margin: 8px 0 0 1px;
   color: #9aa0a5;
   font-size: 14px;
 }

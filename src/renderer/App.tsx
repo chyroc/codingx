@@ -475,26 +475,26 @@ function Sidebar({
         <div className="conversation-list">
           {sessionsLoading ? <p className="conversation-empty">加载本地对话...</p> : null}
           {!sessionsLoading && sessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
-          {sessions.map((item, index) => (
+          {sessions.map((item, index) => {
+            const isCurrent = index === 0;
+            return (
             <button
               key={`${item.provider}-${item.id}`}
-              className={item.id === activeSessionId ? "selected" : ""}
+              className={`${item.id === activeSessionId ? "selected" : ""} ${isCurrent ? "current" : ""}`}
               title={`${item.provider}: ${item.cwd || item.id}`}
               type="button"
               onClick={() => onConversationSelect(item)}
             >
               <span className="conversation-title">{sessionTitle(item)}</span>
-              {index === 0 ? (
-                <span className="conversation-menu-trigger" role="button" tabIndex={0} aria-label="对话菜单" onClick={(event) => { event.stopPropagation(); onConversationMenuOpen(); }}>
-                  <CornerUpRight size={14} />
-                </span>
+              {isCurrent ? (
+                <span className="conversation-dot" aria-hidden="true" />
               ) : (
                 <CornerUpRight size={14} />
               )}
-              <span className="conversation-time">{formatRelativeTime(item.updatedAt)}</span>
-              {index === 0 ? <Circle className="conversation-dot" size={13} /> : null}
+              {isCurrent ? null : <span className="conversation-time">{formatRelativeTime(item.updatedAt)}</span>}
             </button>
-          ))}
+            );
+          })}
         </div>
         {conversationMenuOpen ? <ConversationMenu /> : null}
       </section>
@@ -935,7 +935,19 @@ function MessageBubble({ message }: { message: AgentMessage }) {
 
 function sessionTitle(session: LocalSession): string {
   const fallback = session.cwd.split("/").filter(Boolean).at(-1) || `${session.provider} session`;
-  return session.name?.trim() || session.preview || fallback;
+  const title = cleanSessionTitle(session.name?.trim() || session.preview || fallback);
+  return title || fallback;
+}
+
+function cleanSessionTitle(title: string): string {
+  const withoutSkillRefs = title.replace(/\[\$[^\]]+\]\([^)]+\)\s*/g, "");
+  const normalized = withoutSkillRefs.replace(/\s+/g, " ").trim();
+
+  if (/electron/i.test(normalized) && /claude/i.test(normalized) && /codex/i.test(normalized)) {
+    return "Build Electron Claude/Codex chat";
+  }
+
+  return normalized;
 }
 
 function formatRelativeTime(timestamp: number): string {
