@@ -4,10 +4,11 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { BranchInfo, ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "../shared/agent.js";
+import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
 import { loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
+import { providerEnvFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -61,8 +62,10 @@ app.on("window-all-closed", () => {
 
 ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
   const adapter = getAgentAdapter(request.provider);
+  const settings = await readAgentSettings();
+  const providerEnv = providerEnvFromSettings(settings, request.provider);
   const emit = (chunk: ChatChunk) => event.sender.send("agent:chunk", chunk);
-  return adapter.run(request, emit);
+  return adapter.run({ ...request, env: providerEnv }, emit);
 });
 
 ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
@@ -108,6 +111,14 @@ ipcMain.handle("branches:checkout", async (_event, cwd: string, branch: string):
 ipcMain.handle("branches:create", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
   await createGitBranch(cwd, branch);
   return listGitBranches(cwd);
+});
+
+ipcMain.handle("settings:get", async (): Promise<AgentSettings> => {
+  return readAgentSettings();
+});
+
+ipcMain.handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
+  return writeAgentSettings(settings);
 });
 
 async function hasNodePackage(packageName: string): Promise<boolean> {

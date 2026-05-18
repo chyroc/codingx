@@ -17,31 +17,44 @@ class CodexAppServerClient {
   private initialized = false;
   private streamEmitter?: ChunkEmitter;
   private activeSessionId?: string;
+  private envSignature = "";
 
-  async ensureStarted(emit: ChunkEmitter, sessionId: string): Promise<void> {
+  async ensureStarted(emit: ChunkEmitter, sessionId: string, envOverrides: Record<string, string> = {}): Promise<void> {
     this.streamEmitter = emit;
     this.activeSessionId = sessionId;
+    const nextEnvSignature = stableEnvSignature(envOverrides);
+
+    if (this.process && this.envSignature !== nextEnvSignature) {
+      this.process.kill();
+      this.process = undefined;
+      this.initialized = false;
+    }
 
     if (!this.process) {
-      this.process = spawn(join(process.cwd(), "node_modules", ".bin", "codex"), ["app-server", "--listen", "stdio://"], {
+      const child = spawn(join(process.cwd(), "node_modules", ".bin", "codex"), ["app-server", "--listen", "stdio://"], {
         cwd: process.cwd(),
         env: {
           ...process.env,
+          ...envOverrides,
           PATH: `${join(process.cwd(), "node_modules", ".bin")}:${process.env.PATH ?? ""}`
         }
       });
+      this.process = child;
+      this.envSignature = nextEnvSignature;
 
-      const stdout = createInterface({ input: this.process.stdout });
+      const stdout = createInterface({ input: child.stdout });
       stdout.on("line", (line) => this.handleLine(line));
-      this.process.stderr.on("data", (data: Buffer) => {
+      child.stderr.on("data", (data: Buffer) => {
         this.emitStatus(String(data));
       });
-      this.process.on("exit", (code) => {
+      child.on("exit", (code) => {
+        if (this.process !== child) return;
         this.initialized = false;
         this.process = undefined;
         this.emitStatus(`Codex app-server exited with code ${code ?? "unknown"}`);
       });
-      this.process.on("error", (error) => {
+      child.on("error", (error) => {
+        if (this.process !== child) return;
         this.rejectAll(error);
         this.emitError(error.message);
       });
@@ -235,7 +248,7 @@ export class CodexAgentAdapter implements AgentAdapter {
 
     try {
       emit({ sessionId, provider: "codex", kind: "status", text: "Starting Codex app-server" });
-      await codexClient.ensureStarted(collectingEmitter, sessionId);
+      await codexClient.ensureStarted(collectingEmitter, sessionId, request.env);
       const threadId = await codexClient.startThread(request);
       emit({ sessionId, provider: "codex", kind: "status", text: `Codex thread ${threadId}` });
       return await new Promise<ChatResult>((resolve) => {
@@ -265,4 +278,11 @@ export class CodexAgentAdapter implements AgentAdapter {
       throw error;
     }
   }
+}
+
+function stableEnvSignature(env: Record<string, string> = {}): string {
+  return Object.keys(env)
+    .sort()
+    .map((key) => `${key}=${env[key]}`)
+    .join("\n");
 }

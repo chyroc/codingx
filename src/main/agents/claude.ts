@@ -45,6 +45,7 @@ export class ClaudeAgentAdapter implements AgentAdapter {
           allowedTools: ["Read", "Grep", "Glob"],
           env: {
             ...process.env,
+            ...(request.env || {}),
             CLAUDE_AGENT_SDK_CLIENT_APP: "codingx"
           },
           systemPrompt: {

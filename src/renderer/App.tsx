@@ -35,7 +35,7 @@ import {
   TerminalSquare,
   Zap
 } from "lucide-react";
-import type { AgentMessage, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentSettings, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -57,6 +57,7 @@ type CodexModelId = "gpt-5.5" | "gpt-5.4";
 type CodexSpeed = "standard" | "fast";
 type ClaudeModelId = "default" | "sonnet" | "sonnet-1m" | "haiku" | "opus-1m";
 type ModelSubmenu = "codexModel" | "codexSpeed" | "claudeModel" | null;
+type SettingsSectionKey = "general" | "appearance" | "configuration" | "personalization" | "shortcuts" | "mcp" | "hooks" | "connections" | "git" | "environment" | "worktrees" | "browser" | "archived" | "usage";
 type LiveActivity = {
   phase: "thinking" | "tool";
   text: string;
@@ -2121,22 +2122,24 @@ function isNoisyLiveStatus(text: string | undefined): boolean {
 }
 
 function SettingsView({ onBack }: { onBack: () => void }) {
+  const [selectedSection, setSelectedSection] = useState<SettingsSectionKey>("general");
   const sidebarItems = [
-    [Settings, "常规"],
-    [Circle, "外观"],
-    [Clock3, "配置"],
-    [Gauge, "个性化"],
-    [Command, "键盘快捷键"],
-    [Box, "MCP 服务器"],
-    [History, "钩子"],
-    [Search, "连接"],
-    [GitBranch, "Git"],
-    [Laptop, "环境"],
-    [CornerUpRight, "工作树"],
-    [Bot, "浏览器"],
-    [Archive, "已归档对话"],
-    [Gauge, "使用情况和计费"]
+    { key: "general", icon: Settings, label: "常规" },
+    { key: "appearance", icon: Circle, label: "外观" },
+    { key: "configuration", icon: Clock3, label: "配置" },
+    { key: "personalization", icon: Gauge, label: "个性化" },
+    { key: "shortcuts", icon: Command, label: "键盘快捷键" },
+    { key: "mcp", icon: Box, label: "MCP 服务器" },
+    { key: "hooks", icon: History, label: "钩子" },
+    { key: "connections", icon: Search, label: "连接" },
+    { key: "git", icon: GitBranch, label: "Git" },
+    { key: "environment", icon: Laptop, label: "环境" },
+    { key: "worktrees", icon: CornerUpRight, label: "工作树" },
+    { key: "browser", icon: Bot, label: "浏览器" },
+    { key: "archived", icon: Archive, label: "已归档对话" },
+    { key: "usage", icon: Gauge, label: "使用情况和计费" }
   ] as const;
+  const currentLabel = sidebarItems.find((item) => item.key === selectedSection)?.label ?? "常规";
 
   return (
     <div className="settings-screen">
@@ -2144,8 +2147,8 @@ function SettingsView({ onBack }: { onBack: () => void }) {
         <button className="settings-back" type="button" onClick={onBack}>
           ← 返回应用
         </button>
-        {sidebarItems.map(([Icon, label], index) => (
-          <button key={label} className={index === 0 ? "selected" : ""} type="button">
+        {sidebarItems.map(({ icon: Icon, key, label }) => (
+          <button key={key} className={selectedSection === key ? "selected" : ""} type="button" onClick={() => setSelectedSection(key)}>
             <Icon size={18} />
             {label}
           </button>
@@ -2153,47 +2156,246 @@ function SettingsView({ onBack }: { onBack: () => void }) {
       </aside>
 
       <section className="settings-content">
-        <h2>常规</h2>
-        <section className="settings-group no-card">
-          <h3>工作模式</h3>
-          <p>选择 Codex 显示多少技术细节</p>
-          <div className="mode-cards">
-            <button className="selected" type="button">
-              <TerminalSquare size={20} />
-              <span>
-                <strong>适用于编程</strong>
-                <small>更具技术性的回复和控制</small>
-              </span>
-              <span className="radio selected" />
-            </button>
-            <button type="button">
-              <Bot size={20} />
-              <span>
-                <strong>适用于日常工作</strong>
-                <small>同样强大，技术细节更少</small>
-              </span>
-              <span className="radio" />
-            </button>
-          </div>
-        </section>
-
-        <section className="settings-group">
-          <h3>权限</h3>
-          <SettingRow title="默认权限" description="默认情况下，Codex 可以读取并编辑其工作区中的文件。必要时，它可以请求额外的访问权限。" enabled />
-          <SettingRow title="自动审核" description="Codex 可以读取和编辑其工作区中的文件。Codex 会自动审核额外访问权限请求。" enabled />
-          <SettingRow title="完全访问权限" description="当 Codex 以完全访问权限运行时，无需你批准，即可编辑你的电脑上的任何文件并运行联网命令。" enabled />
-        </section>
-
-        <section className="settings-group">
-          <h3>常规</h3>
-          <SettingRow title="默认打开目标" description="默认打开文件和文件夹的位置" value="Zed" />
-          <SettingRow title="语言" description="应用 UI 语言" value="自动检测" />
-          <SettingRow title="在菜单栏中显示" description="关闭主窗口后，仍在 macOS 菜单栏中保留 Codex" enabled />
-          <SettingRow title="运行时防止系统休眠" description="在 Codex 运行对话时，让电脑保持唤醒状态" enabled />
-        </section>
+        {selectedSection === "general" ? <GeneralSettings /> : null}
+        {selectedSection === "environment" ? <EnvironmentSettings /> : null}
+        {selectedSection !== "general" && selectedSection !== "environment" ? <PlaceholderSettings title={currentLabel} /> : null}
       </section>
     </div>
   );
+}
+
+function GeneralSettings() {
+  return (
+    <>
+      <h2>常规</h2>
+      <section className="settings-group no-card">
+        <h3>工作模式</h3>
+        <p>选择 Codex 显示多少技术细节</p>
+        <div className="mode-cards">
+          <button className="selected" type="button">
+            <TerminalSquare size={20} />
+            <span>
+              <strong>适用于编程</strong>
+              <small>更具技术性的回复和控制</small>
+            </span>
+            <span className="radio selected" />
+          </button>
+          <button type="button">
+            <Bot size={20} />
+            <span>
+              <strong>适用于日常工作</strong>
+              <small>同样强大，技术细节更少</small>
+            </span>
+            <span className="radio" />
+          </button>
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>权限</h3>
+        <SettingRow title="默认权限" description="默认情况下，Codex 可以读取并编辑其工作区中的文件。必要时，它可以请求额外的访问权限。" enabled />
+        <SettingRow title="自动审核" description="Codex 可以读取和编辑其工作区中的文件。Codex 会自动审核额外访问权限请求。" enabled />
+        <SettingRow title="完全访问权限" description="当 Codex 以完全访问权限运行时，无需你批准，即可编辑你的电脑上的任何文件并运行联网命令。" enabled />
+      </section>
+
+      <section className="settings-group">
+        <h3>常规</h3>
+        <SettingRow title="默认打开目标" description="默认打开文件和文件夹的位置" value="Zed" />
+        <SettingRow title="语言" description="应用 UI 语言" value="自动检测" />
+        <SettingRow title="在菜单栏中显示" description="关闭主窗口后，仍在 macOS 菜单栏中保留 Codex" enabled />
+        <SettingRow title="运行时防止系统休眠" description="在 Codex 运行对话时，让电脑保持唤醒状态" enabled />
+      </section>
+    </>
+  );
+}
+
+function EnvironmentSettings() {
+  const [settings, setSettings] = useState<AgentSettings>({ env: { claude: [], codex: [] } });
+  const [status, setStatus] = useState("正在读取配置...");
+
+  useEffect(() => {
+    let active = true;
+    if (!window.codingx.getSettings) {
+      setStatus("当前 Electron preload 不支持设置接口，请重启应用。");
+      return () => {
+        active = false;
+      };
+    }
+
+    window.codingx
+      .getSettings()
+      .then((nextSettings) => {
+        if (!active) return;
+        setSettings(nextSettings);
+        setStatus("配置保存在 ~/\.codingx/agent-settings.json");
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setStatus(error instanceof Error ? error.message : String(error));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const updateEnv = (provider: ProviderId, index: number, patch: Partial<AgentEnvironmentVariable>) => {
+    setSettings((current) => ({
+      ...current,
+      env: {
+        ...current.env,
+        [provider]: current.env[provider].map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item))
+      }
+    }));
+  };
+
+  const addEnv = (provider: ProviderId, key = "") => {
+    setSettings((current) => ({
+      ...current,
+      env: {
+        ...current.env,
+        [provider]: [...current.env[provider], { key, value: "", enabled: true }]
+      }
+    }));
+  };
+
+  const removeEnv = (provider: ProviderId, index: number) => {
+    setSettings((current) => ({
+      ...current,
+      env: {
+        ...current.env,
+        [provider]: current.env[provider].filter((_, itemIndex) => itemIndex !== index)
+      }
+    }));
+  };
+
+  const save = async () => {
+    if (!window.codingx.updateSettings) return;
+    setStatus("正在保存...");
+    try {
+      const saved = await window.codingx.updateSettings(settings);
+      setSettings(saved);
+      setStatus("已保存。新的对话会使用这些环境变量。");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  return (
+    <>
+      <h2>环境</h2>
+      <section className="settings-group no-card env-intro">
+        <h3>Agent 环境变量</h3>
+        <p>按来源分别配置启动环境，用于切换不同的 Claude 或 Codex server、网关和 token。</p>
+        <div className="env-toolbar">
+          <span>{status}</span>
+          <button type="button" onClick={save}>
+            保存
+          </button>
+        </div>
+      </section>
+
+      <EnvProviderCard
+        provider="claude"
+        title="Claude"
+        description="会注入到 Claude Agent SDK 的 query 环境中。"
+        examples={["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]}
+        variables={settings.env.claude}
+        onAdd={addEnv}
+        onRemove={removeEnv}
+        onUpdate={updateEnv}
+      />
+      <EnvProviderCard
+        provider="codex"
+        title="Codex"
+        description="会注入到 Codex app-server 子进程环境中；变更后新对话会重启 app-server。"
+        examples={["OPENAI_BASE_URL", "OPENAI_API_KEY"]}
+        variables={settings.env.codex}
+        onAdd={addEnv}
+        onRemove={removeEnv}
+        onUpdate={updateEnv}
+      />
+    </>
+  );
+}
+
+function EnvProviderCard({
+  description,
+  examples,
+  provider,
+  title,
+  variables,
+  onAdd,
+  onRemove,
+  onUpdate
+}: {
+  description: string;
+  examples: string[];
+  provider: ProviderId;
+  title: string;
+  variables: AgentEnvironmentVariable[];
+  onAdd: (provider: ProviderId, key?: string) => void;
+  onRemove: (provider: ProviderId, index: number) => void;
+  onUpdate: (provider: ProviderId, index: number, patch: Partial<AgentEnvironmentVariable>) => void;
+}) {
+  return (
+    <section className="settings-group env-card">
+      <div className="env-card-header">
+        <span>
+          <strong>{title}</strong>
+          <small>{description}</small>
+        </span>
+        <button type="button" onClick={() => onAdd(provider)}>
+          <Plus size={16} />
+          添加变量
+        </button>
+      </div>
+      <div className="env-examples">
+        {examples.map((example) => (
+          <button key={example} type="button" onClick={() => onAdd(provider, example)}>
+            {example}
+          </button>
+        ))}
+      </div>
+      <div className="env-table">
+        {variables.length === 0 ? <p>暂无环境变量</p> : null}
+        {variables.map((variable, index) => (
+          <div className="env-row" key={`${provider}-${index}`}>
+            <button className={`switch ${variable.enabled ? "on" : ""}`} aria-label={`${variable.key || title} enabled`} type="button" onClick={() => onUpdate(provider, index, { enabled: !variable.enabled })}>
+              <span />
+            </button>
+            <input aria-label="变量名" value={variable.key} onChange={(event) => onUpdate(provider, index, { key: event.target.value })} placeholder="KEY" />
+            <input
+              aria-label="变量值"
+              type={isSecretEnvKey(variable.key) ? "password" : "text"}
+              value={variable.value}
+              onChange={(event) => onUpdate(provider, index, { value: event.target.value })}
+              placeholder="value"
+              spellCheck={false}
+            />
+            <button className="env-remove" type="button" onClick={() => onRemove(provider, index)}>
+              删除
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PlaceholderSettings({ title }: { title: string }) {
+  return (
+    <>
+      <h2>{title}</h2>
+      <section className="settings-group">
+        <SettingRow title="即将支持" description="此页面的详细设置还没有接入。" value="-" />
+      </section>
+    </>
+  );
+}
+
+function isSecretEnvKey(key: string): boolean {
+  return /(TOKEN|KEY|SECRET|PASSWORD|AUTH)/i.test(key);
 }
 
 function SettingRow({ title, description, enabled, value }: { title: string; description: string; enabled?: boolean; value?: string }) {

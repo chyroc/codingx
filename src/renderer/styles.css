@@ -1514,6 +1514,134 @@ button {
   border-top: 0;
 }
 
+.env-intro {
+  margin-bottom: 22px;
+}
+
+.env-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  color: #8c9196;
+  font-size: 14px;
+}
+
+.env-toolbar button,
+.env-card-header button {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 13px;
+  border: 1px solid #dfe2e5;
+  border-radius: 11px;
+  background: #fff;
+  color: #202326;
+  font-size: 14px;
+}
+
+.env-toolbar button {
+  background: #202326;
+  color: #fff;
+}
+
+.env-card {
+  padding: 0;
+}
+
+.env-card-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 15px 14px;
+  border-bottom: 1px solid #ebecee;
+}
+
+.env-card-header strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.env-card-header small {
+  display: block;
+  margin-top: 4px;
+  color: #767b80;
+  font-size: 14px;
+}
+
+.env-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #ebecee;
+}
+
+.env-examples button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #f2f3f4;
+  color: #5f666d;
+  font-family: "SF Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.env-table {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+}
+
+.env-table > p {
+  margin: 4px 0;
+  color: #9aa0a5;
+  font-size: 14px;
+}
+
+.env-row {
+  display: grid;
+  grid-template-columns: 42px minmax(160px, 0.8fr) minmax(220px, 1.2fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.env-row input {
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid #dfe2e5;
+  border-radius: 10px;
+  background: #fff;
+  color: #202326;
+  font: 13px "SF Mono", ui-monospace, monospace;
+  outline: none;
+}
+
+.env-row input:focus {
+  border-color: #88bfff;
+  box-shadow: 0 0 0 3px rgba(57, 154, 255, 0.14);
+}
+
+.env-remove {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #8c9196;
+}
+
+.env-remove:hover {
+  background: #f3f4f5;
+  color: #202326;
+}
+
 .switch {
   display: flex;
   width: 38px;

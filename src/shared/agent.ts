@@ -18,6 +18,7 @@ export type ChatRequest = {
   model?: string;
   effort?: "low" | "medium" | "high" | "max";
   sessionId?: string;
+  env?: Record<string, string>;
 };
 
 export type ChatChunk = {
@@ -97,4 +98,14 @@ export type ProjectInfo = {
 export type BranchInfo = {
   name: string;
   current: boolean;
+};
+
+export type AgentEnvironmentVariable = {
+  key: string;
+  value: string;
+  enabled: boolean;
+};
+
+export type AgentSettings = {
+  env: Record<ProviderId, AgentEnvironmentVariable[]>;
 };
