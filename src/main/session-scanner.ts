@@ -7,7 +7,7 @@ export function scanLocalSessions(limit = 50): LocalSession[] {
   const codex = scanCodexSessions(limit);
   const claude = scanClaudeSessions(limit);
 
-  return [...codex, ...claude].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+  return dedupeSessions([...codex, ...claude]).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
 }
 
 export function loadSessionTranscript(sessionId: string, provider: ProviderId): SessionTranscript | null {
@@ -23,11 +23,11 @@ export function loadSessionTranscript(sessionId: string, provider: ProviderId): 
 function findSessionFile(sessionId: string, provider: ProviderId): string | null {
   if (provider === "codex") {
     const sessionsDir = join(homedir(), ".codex", "sessions");
-    return findJsonlFiles(sessionsDir, 5).find((file) => basename(file, ".jsonl").includes(sessionId)) ?? null;
+    return findLatestSessionFile(sessionsDir, 5, sessionId, parseCodexSession);
   }
 
   const projectsDir = join(homedir(), ".claude", "projects");
-  return findJsonlFiles(projectsDir, 3).find((file) => basename(file, ".jsonl") === sessionId || basename(file, ".jsonl").includes(sessionId)) ?? null;
+  return findLatestSessionFile(projectsDir, 3, sessionId, parseClaudeSession);
 }
 
 function scanCodexSessions(limit: number): LocalSession[] {
@@ -38,7 +38,7 @@ function scanCodexSessions(limit: number): LocalSession[] {
     const files = findJsonlFiles(sessionsDir, 4)
       .map((path) => ({ path, mtime: statSync(path).mtimeMs }))
       .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, limit);
+      .slice(0, Math.max(limit * 4, limit));
 
     for (const { path } of files) {
       try {
@@ -52,7 +52,7 @@ function scanCodexSessions(limit: number): LocalSession[] {
     // No local Codex sessions directory.
   }
 
-  return results;
+  return dedupeSessions(results).slice(0, limit);
 }
 
 function parseCodexSession(filePath: string): LocalSession | null {
@@ -295,7 +295,7 @@ function scanClaudeSessions(limit: number): LocalSession[] {
     const files = allFiles
       .map((path) => ({ path, mtime: statSync(path).mtimeMs }))
       .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, limit);
+      .slice(0, Math.max(limit * 4, limit));
 
     for (const { path } of files) {
       try {
@@ -309,7 +309,7 @@ function scanClaudeSessions(limit: number): LocalSession[] {
     // No local Claude projects directory.
   }
 
-  return results;
+  return dedupeSessions(results).slice(0, limit);
 }
 
 function parseClaudeSession(filePath: string): LocalSession | null {
@@ -494,6 +494,46 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
     updatedAt: local.updatedAt,
     turns
   };
+}
+
+function dedupeSessions(sessions: LocalSession[]): LocalSession[] {
+  const byId = new Map<string, LocalSession>();
+
+  for (const session of sessions) {
+    const key = `${session.provider}:${session.id}`;
+    const existing = byId.get(key);
+    if (!existing || session.updatedAt > existing.updatedAt) {
+      byId.set(key, session);
+    }
+  }
+
+  return [...byId.values()];
+}
+
+function findLatestSessionFile(
+  dir: string,
+  maxDepth: number,
+  sessionId: string,
+  parser: (filePath: string) => LocalSession | null
+): string | null {
+  let best: { file: string; updatedAt: number } | null = null;
+
+  for (const file of findJsonlFiles(dir, maxDepth)) {
+    try {
+      const parsed = parser(file);
+      const basenameMatch = basename(file, ".jsonl") === sessionId || basename(file, ".jsonl").includes(sessionId);
+      if (parsed?.id !== sessionId && !basenameMatch) continue;
+
+      const updatedAt = statSync(file).mtimeMs;
+      if (!best || updatedAt > best.updatedAt) {
+        best = { file, updatedAt };
+      }
+    } catch {
+      // Skip corrupt or partially-written session files.
+    }
+  }
+
+  return best?.file ?? null;
 }
 
 function extractClaudePreview(content: unknown): string {
