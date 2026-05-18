@@ -52,11 +52,17 @@ const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: 
 type SidebarOrganizeMode = "project" | "recentProject" | "time";
 type SidebarSortMode = "createdAt" | "updatedAt";
 type SidebarSubmenu = "organize" | "sort" | null;
+type LiveActivity = {
+  phase: "thinking" | "tool";
+  text: string;
+  updatedAt: number;
+};
 
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [liveActivity, setLiveActivity] = useState<LiveActivity | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [cwd, setCwd] = useState("");
   const [model, setModel] = useState("");
@@ -80,6 +86,7 @@ export function App() {
   const [branchesLoading, setBranchesLoading] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptCacheRef = useRef(new Map<string, SessionTranscript | null>());
+  const liveToolCountRef = useRef(0);
 
   const activeProvider = providerCopy[provider];
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
@@ -242,6 +249,8 @@ export function App() {
 
   function selectSession(session: LocalSession) {
     setSelectedSession(session);
+    setMessages([]);
+    setLiveActivity(null);
     setProvider(session.provider);
     if (session.cwd) setCwd(session.cwd);
     setDetailPanelOpen(false);
@@ -256,6 +265,7 @@ export function App() {
   function startNewChat() {
     setSelectedSession(null);
     setMessages([]);
+    setLiveActivity(null);
     setPrompt("");
     setSidebarMenuOpen(false);
     setConversationMenuOpen(false);
@@ -345,23 +355,44 @@ export function App() {
   }
 
   function applyChunk(chunk: ChatChunk) {
-    if (chunk.kind === "status" && !chunk.text) return;
+    if (chunk.kind === "done") {
+      setLiveActivity(null);
+      setMessages((current) =>
+        current.map((message) => (message.status === "streaming" ? { ...message, status: "complete" } : message))
+      );
+      return;
+    }
+
+    if (chunk.kind === "status") {
+      if (!isNoisyLiveStatus(chunk.text)) {
+        setLiveActivity((current) => current ?? { phase: "thinking", text: "正在思考", updatedAt: Date.now() });
+      }
+      return;
+    }
+
+    if (chunk.kind === "tool") {
+      liveToolCountRef.current += 1;
+      setLiveActivity({
+        phase: "tool",
+        text: `已运行 ${liveToolCountRef.current} 条命令`,
+        updatedAt: Date.now()
+      });
+      return;
+    }
+
+    if (!chunk.text) return;
+    const text = chunk.text;
+    setLiveActivity(null);
 
     setMessages((current) => {
-      const role = chunk.kind === "assistant" ? "assistant" : chunk.kind === "tool" ? "tool" : "system";
+      const role = chunk.kind === "assistant" ? "assistant" : "system";
       const last = current[current.length - 1];
 
       if (chunk.kind === "assistant" && last?.role === "assistant" && last.status === "streaming" && last.provider === chunk.provider) {
         return current.map((message, index) =>
-          index === current.length - 1 ? { ...message, content: `${message.content}${chunk.text ?? ""}` } : message
+          index === current.length - 1 ? { ...message, content: `${message.content}${text}` } : message
         );
       }
-
-      if (chunk.kind === "done") {
-        return current.map((message) => (message.status === "streaming" ? { ...message, status: "complete" } : message));
-      }
-
-      if (!chunk.text) return current;
 
       return [
         ...current,
@@ -369,7 +400,7 @@ export function App() {
           id: `${chunk.sessionId}-${Date.now()}-${current.length}`,
           provider: chunk.provider,
           role,
-          content: chunk.text,
+          content: text,
           timestamp: Date.now(),
           status: chunk.kind === "assistant" ? "streaming" : chunk.kind === "error" ? "error" : "complete"
         }
@@ -384,6 +415,8 @@ export function App() {
 
     setPrompt("");
     setIsRunning(true);
+    liveToolCountRef.current = 0;
+    setLiveActivity({ phase: "thinking", text: "正在思考", updatedAt: Date.now() });
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setMessages((current) => [
@@ -417,6 +450,7 @@ export function App() {
         }
       ]);
     } finally {
+      setLiveActivity(null);
       setIsRunning(false);
     }
   }
@@ -522,6 +556,8 @@ export function App() {
                 detailPanelOpen={detailPanelOpen}
                 transcript={selectedTranscript}
                 transcriptLoading={transcriptLoading}
+                liveActivity={liveActivity}
+                liveMessages={messages}
               />
             ) : messages.length === 0 ? (
               <div className="empty-center">
@@ -592,6 +628,7 @@ export function App() {
                   {messages.map((message) => (
                     <MessageBubble key={message.id} message={message} />
                   ))}
+                  {liveActivity ? <LiveRunActivity activity={liveActivity} /> : null}
                 </div>
                 <Composer
                   activeProvider={activeProvider}
@@ -1289,7 +1326,9 @@ function ChatDetailView({
   title,
   detailPanelOpen,
   transcript,
-  transcriptLoading
+  transcriptLoading,
+  liveActivity,
+  liveMessages
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
   branchMenuOpen: boolean;
@@ -1324,6 +1363,8 @@ function ChatDetailView({
   detailPanelOpen: boolean;
   transcript: SessionTranscript | null;
   transcriptLoading: boolean;
+  liveActivity: LiveActivity | null;
+  liveMessages: AgentMessage[];
 }) {
   const displayTitle = cleanSessionTitle(transcript?.title || title);
   const turns = transcript?.turns ?? [];
@@ -1362,6 +1403,12 @@ function ChatDetailView({
     return () => cancelAnimationFrame(firstFrame);
   }, [transcript?.id, transcriptLoading, turns.length]);
 
+  useEffect(() => {
+    if (liveMessages.length === 0 && !liveActivity) return;
+    const frame = requestAnimationFrame(() => scrollToLatest("smooth"));
+    return () => cancelAnimationFrame(frame);
+  }, [liveActivity?.updatedAt, liveMessages.length]);
+
   return (
     <div className={`chat-detail-shell ${detailPanelOpen ? "with-side-panel" : "side-panel-closed"}`}>
       <header className="chat-detail-header">
@@ -1377,6 +1424,14 @@ function ChatDetailView({
         {turns.map((turn) => (
           <SessionTurnView key={turn.id} turn={turn} />
         ))}
+        {liveMessages.length > 0 ? (
+          <section className="detail-live-messages">
+            {liveMessages.map((message) => (
+              <MessageBubble key={message.id} message={message} />
+            ))}
+          </section>
+        ) : null}
+        {liveActivity ? <LiveRunActivity activity={liveActivity} /> : null}
       </section>
 
       {detailPanelOpen ? <SessionSidePanel transcript={transcript} /> : null}
@@ -1431,10 +1486,18 @@ function MessageBubble({ message }: { message: AgentMessage }) {
 
   return (
     <article className={`message-bubble ${isUser ? "user" : "assistant"} ${isError ? "error" : ""}`}>
-      <div className="message-meta">{isUser ? "你" : providerCopy[message.provider].name}</div>
       <p>{message.content}</p>
       {message.status === "streaming" ? <span className="streaming-dot">处理中</span> : null}
     </article>
+  );
+}
+
+function LiveRunActivity({ activity }: { activity: LiveActivity }) {
+  return (
+    <div className={`live-run-status ${activity.phase}`}>
+      {activity.phase === "tool" ? <TerminalSquare size={15} /> : null}
+      <span>{activity.text}</span>
+    </div>
   );
 }
 
@@ -1778,6 +1841,14 @@ function projectInfoFromPath(path: string): ProjectInfo {
     path,
     name: parts.at(-1) || path || "codingx"
   };
+}
+
+function isNoisyLiveStatus(text: string | undefined): boolean {
+  const normalized = (text || "").trim();
+  if (!normalized) return true;
+  if (normalized === "skills/changed") return true;
+  if (normalized.includes("ignoring interface.defaultPrompt")) return true;
+  return normalized.startsWith("{") && normalized.endsWith("}");
 }
 
 function SettingsView({ onBack }: { onBack: () => void }) {

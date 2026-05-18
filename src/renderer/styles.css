@@ -1287,17 +1287,32 @@ button {
   color: var(--orange);
 }
 
-.message-meta {
-  margin-bottom: 6px;
-  color: #8d9297;
-  font-size: 12px;
-}
-
 .message-bubble p {
   margin: 0;
   white-space: pre-wrap;
   font-size: 15px;
   line-height: 1.55;
+}
+
+.live-run-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  margin: 18px auto 14px;
+  color: #a0a5aa;
+  font-size: 15px;
+  font-weight: 520;
+  line-height: 1.4;
+}
+
+.live-run-status svg {
+  color: #9aa0a5;
+}
+
+.detail-live-messages {
+  margin-top: 12px;
 }
 
 .streaming-dot {

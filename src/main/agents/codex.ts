@@ -151,16 +151,18 @@ class CodexAppServerClient {
 
     if (method === "item/agentMessage/delta") {
       const delta = params?.delta;
-      const text = typeof delta === "string" ? delta : JSON.stringify(delta ?? "");
-      this.streamEmitter?.({ sessionId, provider: "codex", kind: "assistant", text, raw: message });
+      const text = typeof delta === "string" ? delta : "";
+      if (text) this.streamEmitter?.({ sessionId, provider: "codex", kind: "assistant", text, raw: message });
       return;
     }
 
     if (method === "item/completed") {
       const item = params?.item as Record<string, unknown> | undefined;
+      if (item?.type === "agentMessage") return;
+
       const text = extractCodexItemText(item);
       if (text) {
-        this.streamEmitter?.({ sessionId, provider: "codex", kind: item?.type === "agentMessage" ? "assistant" : "tool", text, raw: message });
+        this.streamEmitter?.({ sessionId, provider: "codex", kind: "tool", text, raw: message });
       }
       return;
     }
