@@ -931,6 +931,24 @@ function ChatDetailView({
 }) {
   const displayTitle = cleanSessionTitle(transcript?.title || title);
   const turns = transcript?.turns ?? [];
+  const detailBodyRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (transcriptLoading || !transcript || turns.length === 0) return;
+
+    const scrollToBottom = () => {
+      const body = detailBodyRef.current;
+      if (!body) return;
+      body.scrollTo({ top: body.scrollHeight, behavior: "auto" });
+    };
+
+    const firstFrame = requestAnimationFrame(() => {
+      scrollToBottom();
+      requestAnimationFrame(scrollToBottom);
+    });
+
+    return () => cancelAnimationFrame(firstFrame);
+  }, [transcript?.id, transcriptLoading, turns.length]);
 
   return (
     <div className={`chat-detail-shell ${detailPanelOpen ? "with-side-panel" : "side-panel-closed"}`}>
@@ -941,7 +959,7 @@ function ChatDetailView({
         </button>
       </header>
 
-      <section className="chat-detail-body">
+      <section className="chat-detail-body" ref={detailBodyRef}>
         {transcriptLoading ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
         {!transcriptLoading && turns.length === 0 ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
         {turns.map((turn) => (
