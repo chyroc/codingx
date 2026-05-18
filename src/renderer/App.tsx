@@ -1,11 +1,13 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  ArrowDown,
   ArrowUp,
   Bot,
   Box,
   Check,
   ChevronDown,
+  ChevronRight,
   Circle,
   Clock3,
   Clipboard,
@@ -32,7 +34,7 @@ import {
   Smartphone,
   TerminalSquare
 } from "lucide-react";
-import type { AgentMessage, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentMessage, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -47,6 +49,10 @@ const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: 
   }
 };
 
+type SidebarOrganizeMode = "project" | "recentProject" | "time";
+type SidebarSortMode = "createdAt" | "updatedAt";
+type SidebarSubmenu = "organize" | "sort" | null;
+
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
@@ -57,6 +63,8 @@ export function App() {
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -67,7 +75,11 @@ export function App() {
   const [transcriptLoading, setTranscriptLoading] = useState(false);
   const [detailPanelOpen, setDetailPanelOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [branches, setBranches] = useState<BranchInfo[]>([]);
+  const [branchName, setBranchName] = useState("master");
+  const [branchesLoading, setBranchesLoading] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  const transcriptCacheRef = useRef(new Map<string, SessionTranscript | null>());
 
   const activeProvider = providerCopy[provider];
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
@@ -141,6 +153,7 @@ export function App() {
       };
     }
 
+    const cacheKey = `${session.provider}:${session.id}`;
     const loadSessionTranscript = window.codingx?.loadSessionTranscript;
     if (!loadSessionTranscript) {
       setSelectedTranscript(null);
@@ -150,12 +163,29 @@ export function App() {
       };
     }
 
+    setSelectedTranscript(null);
     setTranscriptLoading(true);
+
+    if (transcriptCacheRef.current.has(cacheKey)) {
+      const cachedTranscript = transcriptCacheRef.current.get(cacheKey) ?? null;
+      const frame = requestAnimationFrame(() => {
+        if (!active) return;
+        setSelectedTranscript(cachedTranscript);
+        setTranscriptLoading(false);
+      });
+      return () => {
+        active = false;
+        cancelAnimationFrame(frame);
+      };
+    }
+
     void loadSessionTranscript(session.id, session.provider)
       .then((transcript) => {
+        transcriptCacheRef.current.set(cacheKey, transcript);
         if (active) setSelectedTranscript(transcript);
       })
       .catch(() => {
+        transcriptCacheRef.current.set(cacheKey, null);
         if (active) setSelectedTranscript(null);
       })
       .finally(() => {
@@ -167,11 +197,46 @@ export function App() {
     };
   }, [selectedSession]);
 
+  useEffect(() => {
+    let active = true;
+    const listBranches = window.codingx?.listBranches;
+
+    if (!listBranches) {
+      setBranches([]);
+      setBranchName("master");
+      return () => {
+        active = false;
+      };
+    }
+
+    setBranchesLoading(true);
+    void listBranches(cwd)
+      .then((projectBranches) => {
+        if (!active) return;
+        setBranches(projectBranches);
+        setBranchName(projectBranches.find((branch) => branch.current)?.name || projectBranches[0]?.name || "master");
+      })
+      .catch(() => {
+        if (!active) return;
+        setBranches([]);
+        setBranchName("master");
+      })
+      .finally(() => {
+        if (active) setBranchesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [cwd]);
+
   function openSettings() {
     setSidebarMenuOpen(false);
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
     setSettingsOpen(true);
   }
 
@@ -184,6 +249,8 @@ export function App() {
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
   }
 
   function startNewChat() {
@@ -194,12 +261,16 @@ export function App() {
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
   }
 
   function selectProject(project: ProjectInfo) {
     setCwd(project.path);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
   }
 
   async function addProjectDirectory() {
@@ -211,6 +282,57 @@ export function App() {
       setCwd(result.selectedPath);
       setProjectMenuOpen(false);
       setModeMenuOpen(false);
+      setBranchMenuOpen(false);
+      setProviderMenuOpen(false);
+    }
+  }
+
+  async function selectBranch(branch: BranchInfo) {
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
+    if (branch.current) return;
+
+    const checkoutBranch = window.codingx?.checkoutBranch;
+    if (!checkoutBranch) {
+      setBranchName(branch.name);
+      return;
+    }
+
+    setBranchesLoading(true);
+    try {
+      const projectBranches = await checkoutBranch(cwd, branch.name);
+      setBranches(projectBranches);
+      setBranchName(projectBranches.find((item) => item.current)?.name || branch.name);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBranchesLoading(false);
+    }
+  }
+
+  async function createBranch() {
+    const nextBranchName = window.prompt("创建并检出新分支");
+    const cleanBranchName = nextBranchName?.trim();
+    if (!cleanBranchName) return;
+
+    const createProjectBranch = window.codingx?.createBranch;
+    if (!createProjectBranch) {
+      setBranchName(cleanBranchName);
+      setBranches((current) => [...current.map((branch) => ({ ...branch, current: false })), { name: cleanBranchName, current: true }]);
+      setBranchMenuOpen(false);
+      return;
+    }
+
+    setBranchesLoading(true);
+    try {
+      const projectBranches = await createProjectBranch(cwd, cleanBranchName);
+      setBranches(projectBranches);
+      setBranchName(projectBranches.find((branch) => branch.current)?.name || cleanBranchName);
+      setBranchMenuOpen(false);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBranchesLoading(false);
     }
   }
 
@@ -312,6 +434,8 @@ export function App() {
           setSidebarMenuOpen(false);
           setProjectMenuOpen(false);
           setModeMenuOpen(false);
+          setBranchMenuOpen(false);
+          setProviderMenuOpen(false);
         }}
         onConversationSelect={selectSession}
         onNewChat={startNewChat}
@@ -321,6 +445,8 @@ export function App() {
           setConversationMenuOpen(false);
           setProjectMenuOpen(false);
           setModeMenuOpen(false);
+          setBranchMenuOpen(false);
+          setProviderMenuOpen(false);
         }}
       />
 
@@ -336,11 +462,18 @@ export function App() {
             {selectedSession ? (
               <ChatDetailView
                 activeProvider={activeProvider}
+                branchMenuOpen={branchMenuOpen}
+                branchName={branchName}
+                branches={branches}
+                branchesLoading={branchesLoading}
                 effort={effort}
                 isRunning={isRunning}
                 modeMenuOpen={modeMenuOpen}
                 model={model}
                 onAddProjectDirectory={addProjectDirectory}
+                onCreateBranch={createBranch}
+                onProviderChange={setProvider}
+                onSelectBranch={selectBranch}
                 onSelectProject={selectProject}
                 projectName={compactCwd}
                 projectPath={cwd}
@@ -348,10 +481,21 @@ export function App() {
                 projects={projectOptions}
                 prompt={prompt}
                 provider={provider}
+                providerMenuOpen={providerMenuOpen}
+                setBranchMenuOpen={(open) => {
+                  setBranchMenuOpen(open);
+                  setProjectMenuOpen(false);
+                  setModeMenuOpen(false);
+                  setProviderMenuOpen(false);
+                  setSidebarMenuOpen(false);
+                  setConversationMenuOpen(false);
+                }}
                 setEffort={setEffort}
                 setModeMenuOpen={(open) => {
                   setModeMenuOpen(open);
                   setProjectMenuOpen(false);
+                  setBranchMenuOpen(false);
+                  setProviderMenuOpen(false);
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
@@ -359,6 +503,16 @@ export function App() {
                 setProjectMenuOpen={(open) => {
                   setProjectMenuOpen(open);
                   setModeMenuOpen(false);
+                  setBranchMenuOpen(false);
+                  setProviderMenuOpen(false);
+                  setSidebarMenuOpen(false);
+                  setConversationMenuOpen(false);
+                }}
+                setProviderMenuOpen={(open) => {
+                  setProviderMenuOpen(open);
+                  setProjectMenuOpen(false);
+                  setModeMenuOpen(false);
+                  setBranchMenuOpen(false);
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
@@ -374,11 +528,18 @@ export function App() {
                 <h1>要在 {compactCwd} 中构建什么?</h1>
                 <Composer
                   activeProvider={activeProvider}
+                  branchMenuOpen={branchMenuOpen}
+                  branchName={branchName}
+                  branches={branches}
+                  branchesLoading={branchesLoading}
                   effort={effort}
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
                   model={model}
                   onAddProjectDirectory={addProjectDirectory}
+                  onCreateBranch={createBranch}
+                  onProviderChange={setProvider}
+                  onSelectBranch={selectBranch}
                   onSelectProject={selectProject}
                   projectName={compactCwd}
                   projectPath={cwd}
@@ -386,10 +547,21 @@ export function App() {
                   projects={projectOptions}
                   prompt={prompt}
                   provider={provider}
+                  providerMenuOpen={providerMenuOpen}
+                  setBranchMenuOpen={(open) => {
+                    setBranchMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setModeMenuOpen(false);
+                    setProviderMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
                   setEffort={setEffort}
                   setModeMenuOpen={(open) => {
                     setModeMenuOpen(open);
                     setProjectMenuOpen(false);
+                    setBranchMenuOpen(false);
+                    setProviderMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -397,6 +569,16 @@ export function App() {
                   setProjectMenuOpen={(open) => {
                     setProjectMenuOpen(open);
                     setModeMenuOpen(false);
+                    setBranchMenuOpen(false);
+                    setProviderMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setProviderMenuOpen={(open) => {
+                    setProviderMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setModeMenuOpen(false);
+                    setBranchMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -413,11 +595,18 @@ export function App() {
                 </div>
                 <Composer
                   activeProvider={activeProvider}
+                  branchMenuOpen={branchMenuOpen}
+                  branchName={branchName}
+                  branches={branches}
+                  branchesLoading={branchesLoading}
                   effort={effort}
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
                   model={model}
                   onAddProjectDirectory={addProjectDirectory}
+                  onCreateBranch={createBranch}
+                  onProviderChange={setProvider}
+                  onSelectBranch={selectBranch}
                   onSelectProject={selectProject}
                   projectName={compactCwd}
                   projectPath={cwd}
@@ -425,10 +614,21 @@ export function App() {
                   projects={projectOptions}
                   prompt={prompt}
                   provider={provider}
+                  providerMenuOpen={providerMenuOpen}
+                  setBranchMenuOpen={(open) => {
+                    setBranchMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setModeMenuOpen(false);
+                    setProviderMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
                   setEffort={setEffort}
                   setModeMenuOpen={(open) => {
                     setModeMenuOpen(open);
                     setProjectMenuOpen(false);
+                    setBranchMenuOpen(false);
+                    setProviderMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -436,6 +636,16 @@ export function App() {
                   setProjectMenuOpen={(open) => {
                     setProjectMenuOpen(open);
                     setModeMenuOpen(false);
+                    setBranchMenuOpen(false);
+                    setProviderMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setProviderMenuOpen={(open) => {
+                    setProviderMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setModeMenuOpen(false);
+                    setBranchMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -474,13 +684,25 @@ function Sidebar({
   onSidebarMenuOpen: () => void;
 }) {
   const [visibleSessionCount, setVisibleSessionCount] = useState(10);
-  const visibleSessions = sessions.slice(0, visibleSessionCount);
-  const hasHiddenSessions = visibleSessionCount < sessions.length;
+  const [activeSubmenu, setActiveSubmenu] = useState<SidebarSubmenu>(null);
+  const [organizeMode, setOrganizeMode] = useState<SidebarOrganizeMode>("time");
+  const [sortMode, setSortMode] = useState<SidebarSortMode>("updatedAt");
+  const [archivedSessionKeys, setArchivedSessionKeys] = useState<Set<string>>(() => new Set());
+  const sortedSessions = useMemo(
+    () => organizeSessions(sessions.filter((session) => !archivedSessionKeys.has(sessionKey(session))), organizeMode, sortMode),
+    [archivedSessionKeys, organizeMode, sessions, sortMode]
+  );
+  const visibleSessions = sortedSessions.slice(0, visibleSessionCount);
+  const hasHiddenSessions = visibleSessionCount < sortedSessions.length;
   const canCollapseSessions = visibleSessionCount > 10;
 
   useEffect(() => {
     setVisibleSessionCount(10);
-  }, [sessions]);
+  }, [organizeMode, sessions, sortMode]);
+
+  useEffect(() => {
+    if (!sidebarMenuOpen) setActiveSubmenu(null);
+  }, [sidebarMenuOpen]);
 
   return (
     <aside className="codex-sidebar">
@@ -520,10 +742,29 @@ function Sidebar({
             <Edit3 size={15} />
           </div>
         </div>
-        {sidebarMenuOpen ? <SidebarSortMenu /> : null}
+        {sidebarMenuOpen ? (
+          <SidebarSortMenu
+            activeSubmenu={activeSubmenu}
+            organizeMode={organizeMode}
+            sortMode={sortMode}
+            onArchiveAll={() => {
+              setArchivedSessionKeys(new Set(sessions.map(sessionKey)));
+              setActiveSubmenu(null);
+            }}
+            onSelectOrganizeMode={(mode) => {
+              setOrganizeMode(mode);
+              setActiveSubmenu("organize");
+            }}
+            onSelectSortMode={(mode) => {
+              setSortMode(mode);
+              setActiveSubmenu("sort");
+            }}
+            onSubmenuChange={setActiveSubmenu}
+          />
+        ) : null}
         <div className="conversation-list">
           {sessionsLoading ? <p className="conversation-empty">加载本地对话...</p> : null}
-          {!sessionsLoading && sessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
+          {!sessionsLoading && sortedSessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
           {visibleSessions.map((item, index) => {
             const isCurrent = index === 0;
             return (
@@ -540,7 +781,7 @@ function Sidebar({
                 ) : (
                   <CornerUpRight size={14} />
                 )}
-                {isCurrent ? null : <span className="conversation-time">{formatRelativeTime(item.updatedAt)}</span>}
+                {isCurrent ? null : <span className="conversation-time">{formatRelativeTime(sessionSortValue(item, sortMode))}</span>}
               </button>
             );
           })}
@@ -548,7 +789,7 @@ function Sidebar({
             <button
               className="conversation-list-toggle"
               type="button"
-              onClick={() => setVisibleSessionCount((count) => Math.min(count + 10, sessions.length))}
+              onClick={() => setVisibleSessionCount((count) => Math.min(count + 10, sortedSessions.length))}
             >
               展开显示
             </button>
@@ -573,38 +814,82 @@ function Sidebar({
   );
 }
 
-function SidebarSortMenu() {
+function SidebarSortMenu({
+  activeSubmenu,
+  organizeMode,
+  sortMode,
+  onArchiveAll,
+  onSelectOrganizeMode,
+  onSelectSortMode,
+  onSubmenuChange
+}: {
+  activeSubmenu: SidebarSubmenu;
+  organizeMode: SidebarOrganizeMode;
+  sortMode: SidebarSortMode;
+  onArchiveAll: () => void;
+  onSelectOrganizeMode: (mode: SidebarOrganizeMode) => void;
+  onSelectSortMode: (mode: SidebarSortMode) => void;
+  onSubmenuChange: (submenu: SidebarSubmenu) => void;
+}) {
   return (
     <div className="sidebar-popover sort-menu">
-      <button type="button">
+      <button type="button" onClick={onArchiveAll} onMouseEnter={() => onSubmenuChange(null)}>
         <Archive size={16} />
         归档所有聊天
       </button>
-      <button className="hovered" type="button">
+      <button
+        className={activeSubmenu === "organize" ? "hovered" : ""}
+        type="button"
+        onClick={() => onSubmenuChange("organize")}
+        onMouseEnter={() => onSubmenuChange("organize")}
+      >
         <Folder size={16} />
         整理侧边栏
-        <ChevronDown size={15} />
+        <ChevronRight size={15} />
       </button>
-      <button type="button">
+      <button
+        className={activeSubmenu === "sort" ? "hovered" : ""}
+        type="button"
+        onClick={() => onSubmenuChange("sort")}
+        onMouseEnter={() => onSubmenuChange("sort")}
+      >
         <Clock3 size={16} />
         排序条件
-        <ChevronDown size={15} />
+        <ChevronRight size={15} />
       </button>
-      <div className="sidebar-submenu">
-        <button type="button">
-          <Folder size={16} />
-          按项目
-        </button>
-        <button type="button">
-          <Folder size={16} />
-          近期项目
-        </button>
-        <button type="button">
-          <Clock3 size={16} />
-          按时间顺序
-          <Check size={16} />
-        </button>
-      </div>
+      {activeSubmenu === "organize" ? (
+        <div className="sidebar-submenu organize-submenu">
+          <button type="button" onClick={() => onSelectOrganizeMode("project")}>
+            <Folder size={16} />
+            按项目
+            {organizeMode === "project" ? <Check size={16} /> : null}
+          </button>
+          <button type="button" onClick={() => onSelectOrganizeMode("recentProject")}>
+            <Folder size={16} />
+            近期项目
+            {organizeMode === "recentProject" ? <Check size={16} /> : null}
+          </button>
+          <button type="button" onClick={() => onSelectOrganizeMode("time")}>
+            <Clock3 size={16} />
+            按时间顺序
+            {organizeMode === "time" ? <Check size={16} /> : null}
+          </button>
+        </div>
+      ) : null}
+      {activeSubmenu === "sort" ? (
+        <div className="sidebar-submenu sort-submenu">
+          <button type="button" onClick={() => onSelectSortMode("createdAt")}>
+            <Clock3 size={16} />
+            创建时间
+            {sortMode === "createdAt" ? <Check size={16} /> : null}
+          </button>
+          <button type="button" onClick={() => onSelectSortMode("updatedAt")}>
+            <Edit3 size={16} />
+            更新时间
+            {sortMode === "updatedAt" ? <Check size={16} /> : null}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -691,11 +976,18 @@ function TopBar({
 
 function Composer({
   activeProvider,
+  branchMenuOpen,
+  branchName,
+  branches,
+  branchesLoading,
   effort,
   isRunning,
   modeMenuOpen,
   model,
   onAddProjectDirectory,
+  onCreateBranch,
+  onProviderChange,
+  onSelectBranch,
   onSelectProject,
   projectName,
   projectPath,
@@ -703,20 +995,30 @@ function Composer({
   projects,
   prompt,
   provider,
+  providerMenuOpen,
+  setBranchMenuOpen,
   setEffort,
   setModeMenuOpen,
   setModel,
   setProjectMenuOpen,
+  setProviderMenuOpen,
   setPrompt,
   submit,
   compact = false
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
+  branchMenuOpen: boolean;
+  branchName: string;
+  branches: BranchInfo[];
+  branchesLoading: boolean;
   effort: "low" | "medium" | "high" | "max";
   isRunning: boolean;
   modeMenuOpen: boolean;
   model: string;
   onAddProjectDirectory: () => void;
+  onCreateBranch: () => void;
+  onProviderChange: (provider: ProviderId) => void;
+  onSelectBranch: (branch: BranchInfo) => void;
   onSelectProject: (project: ProjectInfo) => void;
   projectName: string;
   projectPath: string;
@@ -724,10 +1026,13 @@ function Composer({
   projects: ProjectInfo[];
   prompt: string;
   provider: ProviderId;
+  providerMenuOpen: boolean;
+  setBranchMenuOpen: (open: boolean) => void;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
   setModeMenuOpen: (open: boolean) => void;
   setModel: (model: string) => void;
   setProjectMenuOpen: (open: boolean) => void;
+  setProviderMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   compact?: boolean;
@@ -769,9 +1074,10 @@ function Composer({
             onChange={(event) => setModel(event.target.value)}
             placeholder={activeProvider.name}
           />
-          <button className="model-text" title={activeProvider.subtitle} type="button">
+          <button className={`model-text ${providerMenuOpen ? "open" : ""}`} title={activeProvider.subtitle} type="button" onClick={() => setProviderMenuOpen(!providerMenuOpen)}>
             <span>▸</span>
             {provider === "codex" ? activeProvider.model : "Claude"}
+            <ChevronDown size={13} />
           </button>
           <button className="effort-chip" type="button" onClick={() => setEffort(effort === "high" ? "medium" : "high")}>
             {effort === "high" ? "高" : "中"}
@@ -799,16 +1105,26 @@ function Composer({
               本地模式
               <ChevronDown size={13} />
             </button>
-            <button className="context-pill" type="button">
+            <button className={`context-pill ${branchMenuOpen ? "open" : ""}`} type="button" onClick={() => setBranchMenuOpen(!branchMenuOpen)}>
               <GitBranch size={16} />
-              master
+              {branchName}
               <ChevronDown size={13} />
             </button>
           </div>
 
           {projectMenuOpen ? <ProjectMenu projects={projects} selectedProjectPath={projectPath} onAddProjectDirectory={onAddProjectDirectory} onSelectProject={onSelectProject} /> : null}
           {modeMenuOpen ? <ModeMenu /> : null}
+          {branchMenuOpen ? <BranchMenu branches={branches} currentBranch={branchName} loading={branchesLoading} onCreateBranch={onCreateBranch} onSelectBranch={onSelectBranch} /> : null}
         </>
+      ) : null}
+      {providerMenuOpen ? (
+        <ProviderMenu
+          provider={provider}
+          onProviderChange={(nextProvider) => {
+            onProviderChange(nextProvider);
+            setProviderMenuOpen(false);
+          }}
+        />
       ) : null}
     </form>
   );
@@ -880,13 +1196,80 @@ function ModeMenu() {
   );
 }
 
+function BranchMenu({
+  branches,
+  currentBranch,
+  loading,
+  onCreateBranch,
+  onSelectBranch
+}: {
+  branches: BranchInfo[];
+  currentBranch: string;
+  loading: boolean;
+  onCreateBranch: () => void;
+  onSelectBranch: (branch: BranchInfo) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const filteredBranches = branches.filter((branch) => branch.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6);
+
+  return (
+    <div className="floating-menu branch-menu">
+      <label className="menu-search">
+        <Search size={15} />
+        <input placeholder="搜索分支" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      <p>分支</p>
+      <div className="branch-options">
+        {loading ? <span className="menu-empty">正在读取分支...</span> : null}
+        {!loading && filteredBranches.length === 0 ? <span className="menu-empty">未找到分支</span> : null}
+        {filteredBranches.map((branch) => (
+          <button key={branch.name} title={branch.name} type="button" onClick={() => onSelectBranch(branch)}>
+            <GitBranch size={16} />
+            <span>{branch.name}</span>
+            {branch.current || branch.name === currentBranch ? <Check size={16} /> : null}
+          </button>
+        ))}
+      </div>
+      <div className="menu-divider" />
+      <button className="menu-bottom" type="button" onClick={onCreateBranch}>
+        <Plus size={17} />
+        创建并检出新分支...
+      </button>
+    </div>
+  );
+}
+
+function ProviderMenu({ provider, onProviderChange }: { provider: ProviderId; onProviderChange: (provider: ProviderId) => void }) {
+  return (
+    <div className="floating-menu provider-menu">
+      <button type="button" onClick={() => onProviderChange("codex")}>
+        <Code2 size={16} />
+        <span>Codex</span>
+        {provider === "codex" ? <Check size={16} /> : null}
+      </button>
+      <button type="button" onClick={() => onProviderChange("claude")}>
+        <Bot size={16} />
+        <span>Claude</span>
+        {provider === "claude" ? <Check size={16} /> : null}
+      </button>
+    </div>
+  );
+}
+
 function ChatDetailView({
   activeProvider,
+  branchMenuOpen,
+  branchName,
+  branches,
+  branchesLoading,
   effort,
   isRunning,
   modeMenuOpen,
   model,
   onAddProjectDirectory,
+  onCreateBranch,
+  onProviderChange,
+  onSelectBranch,
   onSelectProject,
   projectName,
   projectPath,
@@ -894,10 +1277,13 @@ function ChatDetailView({
   projects,
   prompt,
   provider,
+  providerMenuOpen,
+  setBranchMenuOpen,
   setEffort,
   setModeMenuOpen,
   setModel,
   setProjectMenuOpen,
+  setProviderMenuOpen,
   setPrompt,
   submit,
   title,
@@ -906,11 +1292,18 @@ function ChatDetailView({
   transcriptLoading
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
+  branchMenuOpen: boolean;
+  branchName: string;
+  branches: BranchInfo[];
+  branchesLoading: boolean;
   effort: "low" | "medium" | "high" | "max";
   isRunning: boolean;
   modeMenuOpen: boolean;
   model: string;
   onAddProjectDirectory: () => void;
+  onCreateBranch: () => void;
+  onProviderChange: (provider: ProviderId) => void;
+  onSelectBranch: (branch: BranchInfo) => void;
   onSelectProject: (project: ProjectInfo) => void;
   projectName: string;
   projectPath: string;
@@ -918,10 +1311,13 @@ function ChatDetailView({
   projects: ProjectInfo[];
   prompt: string;
   provider: ProviderId;
+  providerMenuOpen: boolean;
+  setBranchMenuOpen: (open: boolean) => void;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
   setModeMenuOpen: (open: boolean) => void;
   setModel: (model: string) => void;
   setProjectMenuOpen: (open: boolean) => void;
+  setProviderMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   title: string;
@@ -932,19 +1328,35 @@ function ChatDetailView({
   const displayTitle = cleanSessionTitle(transcript?.title || title);
   const turns = transcript?.turns ?? [];
   const detailBodyRef = useRef<HTMLElement>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+
+  const updateJumpToLatestVisibility = () => {
+    const body = detailBodyRef.current;
+    if (!body) return;
+    const distanceFromBottom = body.scrollHeight - body.scrollTop - body.clientHeight;
+    const shouldShow = distanceFromBottom > 220;
+    setShowJumpToLatest((visible) => (visible === shouldShow ? visible : shouldShow));
+  };
+
+  const scrollToLatest = (behavior: ScrollBehavior = "smooth") => {
+    const body = detailBodyRef.current;
+    if (!body) return;
+    body.scrollTo({ top: body.scrollHeight, behavior });
+    if (behavior === "auto") {
+      setShowJumpToLatest(false);
+    }
+  };
+
+  useEffect(() => {
+    if (transcriptLoading || !transcript) setShowJumpToLatest(false);
+  }, [transcript?.id, transcriptLoading]);
 
   useEffect(() => {
     if (transcriptLoading || !transcript || turns.length === 0) return;
 
-    const scrollToBottom = () => {
-      const body = detailBodyRef.current;
-      if (!body) return;
-      body.scrollTo({ top: body.scrollHeight, behavior: "auto" });
-    };
-
     const firstFrame = requestAnimationFrame(() => {
-      scrollToBottom();
-      requestAnimationFrame(scrollToBottom);
+      scrollToLatest("auto");
+      requestAnimationFrame(() => scrollToLatest("auto"));
     });
 
     return () => cancelAnimationFrame(firstFrame);
@@ -959,7 +1371,7 @@ function ChatDetailView({
         </button>
       </header>
 
-      <section className="chat-detail-body" ref={detailBodyRef}>
+      <section className="chat-detail-body" ref={detailBodyRef} onScroll={updateJumpToLatestVisibility}>
         {transcriptLoading ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
         {!transcriptLoading && turns.length === 0 ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
         {turns.map((turn) => (
@@ -969,14 +1381,27 @@ function ChatDetailView({
 
       {detailPanelOpen ? <SessionSidePanel transcript={transcript} /> : null}
 
+      {showJumpToLatest ? (
+        <button className="jump-latest-button" type="button" aria-label="跳到最新消息" onClick={() => scrollToLatest()}>
+          <ArrowDown size={24} />
+        </button>
+      ) : null}
+
       <div className="detail-composer-wrap">
         <Composer
           activeProvider={activeProvider}
+          branchMenuOpen={branchMenuOpen}
+          branchName={branchName}
+          branches={branches}
+          branchesLoading={branchesLoading}
           effort={effort}
           isRunning={isRunning}
           modeMenuOpen={modeMenuOpen}
           model={model}
           onAddProjectDirectory={onAddProjectDirectory}
+          onCreateBranch={onCreateBranch}
+          onProviderChange={onProviderChange}
+          onSelectBranch={onSelectBranch}
           onSelectProject={onSelectProject}
           projectName={projectName}
           projectPath={projectPath}
@@ -984,10 +1409,13 @@ function ChatDetailView({
           projects={projects}
           prompt={prompt}
           provider={provider}
+          providerMenuOpen={providerMenuOpen}
+          setBranchMenuOpen={setBranchMenuOpen}
           setEffort={setEffort}
           setModeMenuOpen={setModeMenuOpen}
           setModel={setModel}
           setProjectMenuOpen={setProjectMenuOpen}
+          setProviderMenuOpen={setProviderMenuOpen}
           setPrompt={setPrompt}
           submit={submit}
           compact
@@ -1010,13 +1438,18 @@ function MessageBubble({ message }: { message: AgentMessage }) {
   );
 }
 
-function SessionTurnView({ turn }: { turn: SessionTurn }) {
+const SessionTurnView = memo(function SessionTurnView({ turn }: { turn: SessionTurn }) {
   const toolItems = turn.items.filter((item) => item.kind !== "assistant");
   const finalAnswer = turn.finalAnswer || turn.items.find((item) => item.kind === "assistant")?.text || "";
   const completed = turn.status === "completed" && Boolean(finalAnswer);
   const duration = formatDuration(turn.startedAt, turn.completedAt);
   const userText = cleanDisplayText(turn.userText);
   const answerTime = formatClockTime(turn.completedAt || turn.startedAt);
+  const [toolsOpen, setToolsOpen] = useState(!completed);
+
+  useEffect(() => {
+    setToolsOpen(!completed);
+  }, [turn.id, completed]);
 
   return (
     <article className="session-turn">
@@ -1025,16 +1458,18 @@ function SessionTurnView({ turn }: { turn: SessionTurn }) {
       </div>
 
       {toolItems.length > 0 ? (
-        <details className="turn-tools" open={!completed}>
+        <details className="turn-tools" open={toolsOpen} onToggle={(event) => setToolsOpen(event.currentTarget.open)}>
           <summary>
             <span>{completed ? `已处理 ${duration}` : "处理中"}</span>
             <ChevronDown size={15} />
           </summary>
-          <div className="tool-stack">
-            {toolItems.map((item) => (
-              <ToolCallCard key={item.id} item={item} />
-            ))}
-          </div>
+          {toolsOpen ? (
+            <div className="tool-stack">
+              {toolItems.map((item) => (
+                <ToolTraceItem key={item.id} item={item} />
+              ))}
+            </div>
+          ) : null}
         </details>
       ) : (
         <div className="turn-divider"><span>{completed ? `已处理 ${duration}` : "处理中"}</span></div>
@@ -1053,29 +1488,68 @@ function SessionTurnView({ turn }: { turn: SessionTurn }) {
       ) : null}
     </article>
   );
-}
+});
 
-function ToolCallCard({ item }: { item: SessionItem }) {
+const ToolTraceItem = memo(function ToolTraceItem({ item }: { item: SessionItem }) {
   const hasBody = Boolean(item.text || item.input || item.output);
+  const isNarration = (item.kind === "reasoning" || item.kind === "system") && item.text && !item.input && !item.output;
+  const timestamp = formatClockTime(item.timestamp);
+
+  if (isNarration) {
+    return (
+      <div className="tool-trace-text">
+        {formatAnswerText(item.text || "")}
+        {timestamp ? <span className="tool-trace-text-time">{timestamp}</span> : null}
+      </div>
+    );
+  }
+
+  const line = (
+    <>
+      <span className="tool-trace-icon">{toolTraceIcon(item)}</span>
+      <span className="tool-trace-title">{toolTraceSummary(item)}</span>
+      {timestamp ? <span className="tool-trace-time">{timestamp}</span> : null}
+      {item.status && item.status !== "completed" ? (
+        <span className={`tool-status ${item.status}`}>{statusCopy(item.status)}</span>
+      ) : null}
+    </>
+  );
+
+  if (!hasBody) {
+    return (
+      <div className={`tool-trace-item tool-trace-static ${item.status === "failed" ? "failed" : ""}`}>
+        <div className="tool-trace-summary">
+          {line}
+          <span className="tool-trace-spacer" />
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <details className={`tool-call-card ${item.status === "failed" ? "failed" : ""}`} open={item.status === "failed"}>
+    <details className={`tool-trace-item ${item.status === "failed" ? "failed" : ""}`} open={item.status === "failed"}>
       <summary>
-        <span className="tool-card-icon">{toolGlyph(item.kind)}</span>
-        <span className="tool-card-title">{item.title}</span>
-        <span className={`tool-status ${item.status || "completed"}`}>{statusCopy(item.status)}</span>
-        <ChevronDown size={15} />
+        {line}
+        <ChevronDown size={14} />
       </summary>
-      {hasBody ? (
-        <div className="tool-card-body">
-          {item.text ? <p>{item.text}</p> : null}
-          {item.input ? <pre>{item.input}</pre> : null}
-          {item.output ? <pre>{item.output}</pre> : null}
-        </div>
-      ) : null}
+      <div className="tool-trace-body">
+        {item.text ? <div className="tool-trace-body-text">{formatAnswerText(item.text)}</div> : null}
+        {item.input ? (
+          <pre>
+            <span>输入</span>
+            {item.input}
+          </pre>
+        ) : null}
+        {item.output ? (
+          <pre>
+            <span>输出</span>
+            {item.output}
+          </pre>
+        ) : null}
+      </div>
     </details>
   );
-}
+});
 
 function SessionSidePanel({ transcript }: { transcript: SessionTranscript | null }) {
   const turns = transcript?.turns ?? [];
@@ -1105,6 +1579,42 @@ function sessionTitle(session: LocalSession): string {
   const fallback = session.cwd.split("/").filter(Boolean).at(-1) || `${session.provider} session`;
   const title = cleanSessionTitle(session.name?.trim() || session.preview || fallback);
   return title || fallback;
+}
+
+function sessionKey(session: LocalSession): string {
+  return `${session.provider}:${session.id}`;
+}
+
+function sessionProjectName(session: LocalSession): string {
+  return session.cwd.split("/").filter(Boolean).at(-1) || "未使用项目";
+}
+
+function sessionSortValue(session: LocalSession, sortMode: SidebarSortMode): number {
+  return sortMode === "createdAt" ? session.createdAt : session.updatedAt;
+}
+
+function compareSessionsByTime(a: LocalSession, b: LocalSession, sortMode: SidebarSortMode): number {
+  return sessionSortValue(b, sortMode) - sessionSortValue(a, sortMode);
+}
+
+function organizeSessions(sessions: LocalSession[], organizeMode: SidebarOrganizeMode, sortMode: SidebarSortMode): LocalSession[] {
+  const sortedByTime = [...sessions].sort((a, b) => compareSessionsByTime(a, b, sortMode));
+  if (organizeMode === "time") return sortedByTime;
+
+  const groups = new Map<string, LocalSession[]>();
+  for (const session of sortedByTime) {
+    const projectName = sessionProjectName(session);
+    groups.set(projectName, [...(groups.get(projectName) ?? []), session]);
+  }
+
+  const orderedGroups = [...groups.entries()].sort(([leftName, leftSessions], [rightName, rightSessions]) => {
+    if (organizeMode === "recentProject") {
+      return sessionSortValue(rightSessions[0], sortMode) - sessionSortValue(leftSessions[0], sortMode);
+    }
+    return leftName.localeCompare(rightName, "zh-Hans-CN");
+  });
+
+  return orderedGroups.flatMap(([, projectSessions]) => projectSessions);
 }
 
 function formatAnswerText(text: string) {
@@ -1197,12 +1707,29 @@ function formatDuration(startedAt?: number, completedAt?: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
-function toolGlyph(kind: SessionItem["kind"]): string {
-  if (kind === "command") return "›_";
-  if (kind === "file_change") return "+";
-  if (kind === "reasoning") return "··";
-  if (kind === "subagent") return "◇";
-  return "⌘";
+function toolTraceIcon(item: SessionItem): ReactNode {
+  if (item.kind === "command") return <TerminalSquare size={15} />;
+  if (item.kind === "file_change") return <Plus size={15} />;
+  if (item.kind === "reasoning") return <MoreHorizontal size={15} />;
+  if (item.kind === "subagent") return <Bot size={15} />;
+  if (/search|grep|find/i.test(item.toolName || item.title)) return <Search size={15} />;
+  return <Command size={15} />;
+}
+
+function toolTraceSummary(item: SessionItem): string {
+  const name = item.toolName || item.title;
+  if (item.kind === "reasoning") return "推理";
+  if (item.kind === "command") {
+    return /output|write_stdin/i.test(name) ? "已读取命令输出" : "已运行 1 条命令";
+  }
+  if (item.kind === "file_change") return "已编辑文件";
+  if (item.kind === "subagent") return item.agentName ? `已委派给 ${item.agentName}` : "已运行子智能体";
+  if (/write_stdin|terminal output/i.test(name)) return "已读取命令输出";
+  if (/get_app_state/i.test(name)) return "已检查应用窗口";
+  if (/click/i.test(name)) return "已操作窗口";
+  if (/search|grep|find/i.test(name)) return "已搜索";
+  if (/read|open|cat|sed|rg/i.test(name)) return "已探索 1 个文件";
+  return `已调用 ${item.title}`;
 }
 
 function statusCopy(status?: SessionItem["status"]): string {
