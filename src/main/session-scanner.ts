@@ -145,7 +145,7 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
 
     if (data.type === "event_msg" && payload?.type === "user_message" && typeof payload.message === "string") {
       const text = cleanTranscriptText(payload.message);
-      if (!text) continue;
+      if (!text || isNoisyTranscriptText(text)) continue;
       current = {
         id: payload.turn_id || `turn-${turns.length + 1}`,
         userText: text,
@@ -171,18 +171,8 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
     }
 
     if (data.type === "event_msg" && payload?.type === "agent_message" && typeof payload.message === "string") {
-      const text = cleanTranscriptText(payload.message);
-      if (text) {
-        const turn = ensureTurn();
-        turn.items.push({
-          id: `${turn.id}-item-${itemIndex++}`,
-          kind: "assistant",
-          title: "阶段回复",
-          text: trimLong(text, 8000),
-          status: "completed",
-          timestamp
-        });
-      }
+      // Codex App treats commentary/status messages as the running trace, not as
+      // transcript replies. Keep them out of the conversation rendering.
       continue;
     }
 
@@ -203,7 +193,7 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
 
     if (payload?.role === "user" && Array.isArray(payload.content)) {
       const text = extractCodexUserText(payload.content);
-      if (text && isUsefulCodexPreview(text) && (!current || current.items.length > 0 || current.finalAnswer)) {
+      if (text && !isNoisyTranscriptText(text) && isUsefulCodexPreview(text) && (!current || current.items.length > 0 || current.finalAnswer)) {
         current = {
           id: `turn-${turns.length + 1}`,
           userText: text,
@@ -269,6 +259,8 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
     turn.items = turn.items.filter((item) => item.kind !== "assistant" || item.text !== turn.finalAnswer);
   }
 
+  const visibleTurns = turns.filter((turn) => !isNoisyTranscriptText(turn.userText) && (turn.finalAnswer || turn.items.length > 0));
+
   return {
     id: local.id,
     provider: "codex",
@@ -276,7 +268,7 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
     title: local.name || local.preview,
     createdAt: local.createdAt,
     updatedAt: local.updatedAt,
-    turns
+    turns: visibleTurns
   };
 }
 
@@ -647,6 +639,19 @@ function timestampMs(value: unknown): number | undefined {
 
 function cleanTranscriptText(text: string): string {
   return text.trim().replace(/\n{4,}/g, "\n\n\n");
+}
+
+function isNoisyTranscriptText(text: string): boolean {
+  const normalized = normalizePreview(text);
+  return Boolean(
+    !normalized ||
+      normalized === "Warning: apply_patch was requested via exec_command. Use the apply_patch tool instead of exec_command." ||
+      normalized.startsWith("Warning: apply_patch was requested via exec_command.") ||
+      normalized.startsWith("# AGENTS.md instructions") ||
+      normalized.startsWith("<environment_context>") ||
+      normalized.startsWith("<skill>") ||
+      /^<image>\s*<\/image>$/i.test(normalized)
+  );
 }
 
 function trimLong(text: string | undefined, maxLength: number): string {

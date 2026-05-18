@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowUp,
@@ -32,7 +32,7 @@ import {
   Smartphone,
   TerminalSquare
 } from "lucide-react";
-import type { AgentMessage, ChatChunk, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentMessage, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -52,7 +52,6 @@ export function App() {
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [isRunning, setIsRunning] = useState(false);
-  const [status, setStatus] = useState<RuntimeStatus | null>(null);
   const [cwd, setCwd] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
@@ -66,6 +65,7 @@ export function App() {
   const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
   const [selectedTranscript, setSelectedTranscript] = useState<SessionTranscript | null>(null);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
+  const [detailPanelOpen, setDetailPanelOpen] = useState(true);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
@@ -86,7 +86,6 @@ export function App() {
 
     void codingx.runtimeStatus().then((runtime) => {
       if (!active) return;
-      setStatus(runtime);
       setCwd(runtime.cwd);
     });
 
@@ -168,11 +167,6 @@ export function App() {
     };
   }, [selectedSession]);
 
-  const providerHealth = useMemo(() => {
-    if (!status) return "Checking";
-    return status[provider] ? "Ready" : "Install pending";
-  }, [provider, status]);
-
   function openSettings() {
     setSidebarMenuOpen(false);
     setConversationMenuOpen(false);
@@ -185,6 +179,7 @@ export function App() {
     setSelectedSession(session);
     setProvider(session.provider);
     if (session.cwd) setCwd(session.cwd);
+    setDetailPanelOpen(true);
     setSidebarMenuOpen(false);
     setConversationMenuOpen(false);
     setProjectMenuOpen(false);
@@ -331,8 +326,9 @@ export function App() {
 
       <section className="workspace">
         <TopBar
+          detailsOpen={detailPanelOpen}
           provider={provider}
-          providerHealth={providerHealth}
+          onDetailsToggle={() => setDetailPanelOpen((open) => !open)}
           onProviderChange={setProvider}
         />
 
@@ -369,6 +365,7 @@ export function App() {
                 setPrompt={setPrompt}
                 submit={submit}
                 title={sessionTitle(selectedSession)}
+                detailPanelOpen={detailPanelOpen}
                 transcript={selectedTranscript}
                 transcriptLoading={transcriptLoading}
               />
@@ -632,12 +629,14 @@ function ConversationMenu() {
 }
 
 function TopBar({
+  detailsOpen,
   provider,
-  providerHealth,
+  onDetailsToggle,
   onProviderChange
 }: {
+  detailsOpen: boolean;
   provider: ProviderId;
-  providerHealth: string;
+  onDetailsToggle: () => void;
   onProviderChange: (provider: ProviderId) => void;
 }) {
   return (
@@ -656,7 +655,7 @@ function TopBar({
         <button className="icon-button" aria-label="Terminal" type="button">
           <TerminalSquare size={16} />
         </button>
-        <button className={`icon-button ${providerHealth === "Ready" ? "active" : ""}`} aria-label="Conversation details" type="button">
+        <button className={`icon-button ${detailsOpen ? "active" : ""}`} aria-label="Conversation details" type="button" onClick={onDetailsToggle}>
           <Info size={16} />
         </button>
         <button className="icon-button" aria-label="Sidebar" type="button">
@@ -686,7 +685,8 @@ function Composer({
   setModel,
   setProjectMenuOpen,
   setPrompt,
-  submit
+  submit,
+  compact = false
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
   effort: "low" | "medium" | "high" | "max";
@@ -707,12 +707,13 @@ function Composer({
   setProjectMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
+  compact?: boolean;
 }) {
   return (
-    <form className="codex-composer" onSubmit={submit}>
+    <form className={`codex-composer ${compact ? "compact-composer" : ""}`} onSubmit={submit}>
       <textarea
         aria-label="Message prompt"
-        placeholder="可向 Codex 询问任何事。输入 @ 使用插件或提及文件"
+        placeholder={compact ? "要求后续变更" : "可向 Codex 询问任何事。输入 @ 使用插件或提及文件"}
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}
         onKeyDown={(event) => {
@@ -762,26 +763,30 @@ function Composer({
         </div>
       </div>
 
-      <div className="context-row">
-        <button className={`context-pill ${projectMenuOpen ? "open" : ""}`} type="button" onClick={() => setProjectMenuOpen(!projectMenuOpen)}>
-          <Folder size={16} />
-          {projectName}
-          <ChevronDown size={13} />
-        </button>
-        <button className="context-pill" type="button" onClick={() => setModeMenuOpen(!modeMenuOpen)}>
-          <Laptop size={16} />
-          本地模式
-          <ChevronDown size={13} />
-        </button>
-        <button className="context-pill" type="button">
-          <GitBranch size={16} />
-          master
-          <ChevronDown size={13} />
-        </button>
-      </div>
+      {!compact ? (
+        <>
+          <div className="context-row">
+            <button className={`context-pill ${projectMenuOpen ? "open" : ""}`} type="button" onClick={() => setProjectMenuOpen(!projectMenuOpen)}>
+              <Folder size={16} />
+              {projectName}
+              <ChevronDown size={13} />
+            </button>
+            <button className="context-pill" type="button" onClick={() => setModeMenuOpen(!modeMenuOpen)}>
+              <Laptop size={16} />
+              本地模式
+              <ChevronDown size={13} />
+            </button>
+            <button className="context-pill" type="button">
+              <GitBranch size={16} />
+              master
+              <ChevronDown size={13} />
+            </button>
+          </div>
 
-      {projectMenuOpen ? <ProjectMenu projects={projects} selectedProjectPath={projectPath} onAddProjectDirectory={onAddProjectDirectory} onSelectProject={onSelectProject} /> : null}
-      {modeMenuOpen ? <ModeMenu /> : null}
+          {projectMenuOpen ? <ProjectMenu projects={projects} selectedProjectPath={projectPath} onAddProjectDirectory={onAddProjectDirectory} onSelectProject={onSelectProject} /> : null}
+          {modeMenuOpen ? <ModeMenu /> : null}
+        </>
+      ) : null}
     </form>
   );
 }
@@ -873,6 +878,7 @@ function ChatDetailView({
   setPrompt,
   submit,
   title,
+  detailPanelOpen,
   transcript,
   transcriptLoading
 }: {
@@ -896,6 +902,7 @@ function ChatDetailView({
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   title: string;
+  detailPanelOpen: boolean;
   transcript: SessionTranscript | null;
   transcriptLoading: boolean;
 }) {
@@ -903,7 +910,7 @@ function ChatDetailView({
   const turns = transcript?.turns ?? [];
 
   return (
-    <div className="chat-detail-shell">
+    <div className={`chat-detail-shell ${detailPanelOpen ? "with-side-panel" : "side-panel-closed"}`}>
       <header className="chat-detail-header">
         <h2>{displayTitle}</h2>
         <button aria-label="Conversation options" className="chat-header-more" type="button">
@@ -919,7 +926,7 @@ function ChatDetailView({
         ))}
       </section>
 
-      <SessionSidePanel transcript={transcript} />
+      {detailPanelOpen ? <SessionSidePanel transcript={transcript} /> : null}
 
       <div className="detail-composer-wrap">
         <Composer
@@ -942,6 +949,7 @@ function ChatDetailView({
           setProjectMenuOpen={setProjectMenuOpen}
           setPrompt={setPrompt}
           submit={submit}
+          compact
         />
       </div>
     </div>
@@ -966,11 +974,12 @@ function SessionTurnView({ turn }: { turn: SessionTurn }) {
   const finalAnswer = turn.finalAnswer || turn.items.find((item) => item.kind === "assistant")?.text || "";
   const completed = turn.status === "completed" && Boolean(finalAnswer);
   const duration = formatDuration(turn.startedAt, turn.completedAt);
+  const userText = cleanDisplayText(turn.userText);
 
   return (
     <article className="session-turn">
       <div className="user-query-row">
-        <div className="user-query-bubble">{turn.userText}</div>
+        <div className="user-query-bubble">{renderInlineText(userText)}</div>
       </div>
 
       {toolItems.length > 0 ? (
@@ -1060,21 +1069,71 @@ function sessionTitle(session: LocalSession): string {
 }
 
 function formatAnswerText(text: string) {
-  return text.split(/\n{2,}/).map((block, index) => {
+  const displayText = cleanDisplayText(text);
+  return displayText.split(/\n{2,}/).map((block, index) => {
     const trimmed = block.trim();
     if (!trimmed) return null;
-    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {
       const items = trimmed.split("\n").filter(Boolean);
       return (
         <ul key={index}>
           {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{item.replace(/^[-*]\s*/, "")}</li>
+            <li key={itemIndex}>{renderInlineText(item.replace(/^[-*•]\s*/, ""))}</li>
           ))}
         </ul>
       );
     }
-    return <p key={index}>{trimmed}</p>;
+    return <p key={index}>{renderInlineText(trimmed)}</p>;
   });
+}
+
+function renderInlineText(text: string) {
+  const nodes: ReactNode[] = [];
+  const pattern = /(`[^`]+`)|\[\$([^\]]+)\]\(([^)]+)\)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(text))) {
+    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
+    if (match[1]) {
+      nodes.push(
+        <code className="inline-code" key={`code-${match.index}`}>
+          {match[1].slice(1, -1)}
+        </code>
+      );
+    } else {
+      nodes.push(
+        <span className="skill-ref" title={match[3]} key={`skill-${match.index}`}>
+          <Box size={14} />
+          {startCaseSkillName(match[2])}
+        </span>
+      );
+    }
+    lastIndex = pattern.lastIndex;
+  }
+
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
+
+function cleanDisplayText(text: string): string {
+  return text
+    .replace(/\[\$([^\]]+)\]\(([^)]+)\)/g, "[$$$1]($2)")
+    .replace(/<image>[\s\S]*?<\/image>/gi, "")
+    .replace(/::git-[a-z-]+\{[^}]*\}/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function startCaseSkillName(name: string): string {
+  return name
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => {
+      if (part.toLowerCase() === "ui") return "UI";
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
+    .join(" ");
 }
 
 function copyToClipboard(text: string) {
