@@ -16,6 +16,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
 
 let mainWindow: BrowserWindow | undefined;
+let ipcHandlersRegistered = false;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -51,6 +52,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  registerIpcHandlers();
   createWindow();
 
   app.on("activate", () => {
@@ -62,87 +64,92 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
-  const adapter = getAgentAdapter(request.provider);
-  const settings = await readAgentSettings();
-  const providerEnv = providerEnvFromSettings(settings, request.provider);
-  const runnableRequest = await resolveAgentWorkdir(request);
-  const emit = (chunk: ChatChunk) => event.sender.send("agent:chunk", chunk);
-  return adapter.run({ ...runnableRequest, env: providerEnv }, emit);
-});
+function registerIpcHandlers(): void {
+  if (ipcHandlersRegistered) return;
+  ipcHandlersRegistered = true;
 
-ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
-  const [claude, codex] = await Promise.all([hasNodePackage("@anthropic-ai/claude-agent-sdk"), hasNodePackage("@openai/codex")]);
-  return { claude, codex, cwd: process.cwd() };
-});
+  ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
+    const adapter = getAgentAdapter(request.provider);
+    const settings = await readAgentSettings();
+    const providerEnv = providerEnvFromSettings(settings, request.provider);
+    const runnableRequest = await resolveAgentWorkdir(request);
+    const emit = (chunk: ChatChunk) => event.sender.send("agent:chunk", chunk);
+    return adapter.run({ ...runnableRequest, env: providerEnv }, emit);
+  });
 
-ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
-  return scanLocalSessions(options?.limit ?? 50);
-});
+  ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
+    const [claude, codex] = await Promise.all([hasNodePackage("@anthropic-ai/claude-agent-sdk"), hasNodePackage("@openai/codex")]);
+    return { claude, codex, cwd: process.cwd() };
+  });
 
-ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => {
-  return loadSessionTranscript(sessionId, provider);
-});
+  ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
+    return scanLocalSessions(options?.limit ?? 50);
+  });
 
-ipcMain.handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {
-  updateSessionState(provider, sessionId, patch);
-  return scanLocalSessions(50);
-});
+  ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => {
+    return loadSessionTranscript(sessionId, provider);
+  });
 
-ipcMain.handle("sessions:open-in-finder", async (_event, sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => {
-  const filePath = findLocalSessionFile(sessionId, provider);
-  if (filePath) {
-    shell.showItemInFolder(filePath);
-    return true;
-  }
+  ipcMain.handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {
+    updateSessionState(provider, sessionId, patch);
+    return scanLocalSessions(50);
+  });
 
-  if (cwd) {
-    await shell.openPath(cwd);
-    return true;
-  }
+  ipcMain.handle("sessions:open-in-finder", async (_event, sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => {
+    const filePath = findLocalSessionFile(sessionId, provider);
+    if (filePath) {
+      shell.showItemInFolder(filePath);
+      return true;
+    }
 
-  return false;
-});
+    if (cwd) {
+      await shell.openPath(cwd);
+      return true;
+    }
 
-ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {
-  return listProjects(process.cwd());
-});
+    return false;
+  });
 
-ipcMain.handle("projects:add-directory", async (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => {
-  const window = mainWindow;
-  const result = window
-    ? await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] })
-    : await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
+  ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {
+    return listProjects(process.cwd());
+  });
 
-  if (result.canceled || !result.filePaths[0]) {
-    return { projects: await listProjects(process.cwd()), selectedPath: null };
-  }
+  ipcMain.handle("projects:add-directory", async (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => {
+    const window = mainWindow;
+    const result = window
+      ? await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] })
+      : await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
 
-  const selectedPath = result.filePaths[0];
-  return { projects: await addProjectPath(selectedPath, process.cwd()), selectedPath };
-});
+    if (result.canceled || !result.filePaths[0]) {
+      return { projects: await listProjects(process.cwd()), selectedPath: null };
+    }
 
-ipcMain.handle("branches:list", async (_event, cwd: string): Promise<BranchInfo[]> => {
-  return listGitBranches(cwd);
-});
+    const selectedPath = result.filePaths[0];
+    return { projects: await addProjectPath(selectedPath, process.cwd()), selectedPath };
+  });
 
-ipcMain.handle("branches:checkout", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
-  await checkoutGitBranch(cwd, branch);
-  return listGitBranches(cwd);
-});
+  ipcMain.handle("branches:list", async (_event, cwd: string): Promise<BranchInfo[]> => {
+    return listGitBranches(cwd);
+  });
 
-ipcMain.handle("branches:create", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
-  await createGitBranch(cwd, branch);
-  return listGitBranches(cwd);
-});
+  ipcMain.handle("branches:checkout", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
+    await checkoutGitBranch(cwd, branch);
+    return listGitBranches(cwd);
+  });
 
-ipcMain.handle("settings:get", async (): Promise<AgentSettings> => {
-  return readAgentSettings();
-});
+  ipcMain.handle("branches:create", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
+    await createGitBranch(cwd, branch);
+    return listGitBranches(cwd);
+  });
 
-ipcMain.handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
-  return writeAgentSettings(settings);
-});
+  ipcMain.handle("settings:get", async (): Promise<AgentSettings> => {
+    return readAgentSettings();
+  });
+
+  ipcMain.handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
+    return writeAgentSettings(settings);
+  });
+}
 
 async function hasNodePackage(packageName: string): Promise<boolean> {
   try {
