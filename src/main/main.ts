@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { access, mkdir, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,7 @@ const execFileAsync = promisify(execFile);
 
 let mainWindow: BrowserWindow | undefined;
 let ipcHandlersRegistered = false;
+const developmentInstanceId = configureDevelopmentInstance();
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -26,7 +28,7 @@ function createWindow(): void {
     height: 820,
     minWidth: 960,
     minHeight: 680,
-    title: "CodingX",
+    title: developmentInstanceId ? `CodingX (${developmentInstanceId})` : "CodingX",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 18, y: 18 },
     vibrancy: "sidebar",
@@ -51,6 +53,16 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(join(__dirname, "../../dist/renderer/index.html"));
   }
+}
+
+function configureDevelopmentInstance(): string | null {
+  const instanceId = process.env.CODINGX_DEV_INSTANCE_ID;
+  if (app.isPackaged || !instanceId) return null;
+
+  const safeInstanceId = instanceId.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 64) || "dev";
+  app.setName("CodingX Dev");
+  app.setPath("userData", join(tmpdir(), "codingx-dev", safeInstanceId));
+  return safeInstanceId;
 }
 
 app.whenReady().then(() => {

@@ -22,6 +22,8 @@ npm run typecheck
 npm run build
 ```
 
+`npm run dev` supports running multiple development instances at the same time. It automatically picks an available Vite port starting at `5173`, passes the matching `VITE_DEV_SERVER_URL` to Electron, and isolates Electron `userData` per dev instance. Local dev enables the UI automation HTTP protocol by default with `CODINGX_AUTOMATION=1` and picks an available automation port starting at `47321`. To pin ports manually, set `CODINGX_DEV_PORT` or `CODINGX_AUTOMATION_PORT`; to disable automation, set `CODINGX_AUTOMATION=0`.
+
 On this machine, Node is commonly available through:
 
 ```bash
