@@ -1,4 +1,4 @@
-import { memo, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDown,
@@ -27,6 +27,7 @@ import {
   Mic,
   MoreHorizontal,
   PanelLeft,
+  Pin,
   Play,
   Plus,
   Search,
@@ -37,7 +38,7 @@ import {
   TerminalSquare,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, BranchInfo, BranchSelectionMode, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, BranchInfo, BranchSelectionMode, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -64,6 +65,11 @@ type LiveActivity = {
   phase: "thinking" | "tool";
   text: string;
   updatedAt: number;
+};
+type SessionMenuAnchor = {
+  session: LocalSession;
+  x: number;
+  y: number;
 };
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "codingx:sidebar-width";
@@ -138,7 +144,8 @@ export function App() {
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
-  const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
+  const [sessionMenu, setSessionMenu] = useState<SessionMenuAnchor | null>(null);
+  const [renameSessionTarget, setRenameSessionTarget] = useState<LocalSession | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -157,6 +164,11 @@ export function App() {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptCacheRef = useRef(new Map<string, SessionTranscript | null>());
   const liveToolCountRef = useRef(0);
+  const selectedSessionRef = useRef<LocalSession | null>(null);
+  const isRunningRef = useRef(false);
+  const foregroundChunkSessionRef = useRef<{ id: string; provider: ProviderId } | null>(null);
+  const runningSessionKeysRef = useRef(new Set<string>());
+  const unreadSessionKeysRef = useRef(new Set<string>());
 
   const activeProvider = providerCopy[provider];
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
@@ -239,6 +251,27 @@ export function App() {
     document.addEventListener("pointerdown", closeContextMenus, true);
     return () => document.removeEventListener("pointerdown", closeContextMenus, true);
   }, [branchMenuOpen, modeMenuOpen, permissionMenuOpen, projectMenuOpen, providerMenuOpen]);
+
+  useEffect(() => {
+    if (!sessionMenu) return;
+
+    const closeSessionMenu = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".session-context-menu, .conversation-row-menu, .conversation-pin-button, .chat-header-more")) return;
+      setSessionMenu(null);
+    };
+
+    document.addEventListener("pointerdown", closeSessionMenu, true);
+    return () => document.removeEventListener("pointerdown", closeSessionMenu, true);
+  }, [sessionMenu]);
+
+  useEffect(() => {
+    selectedSessionRef.current = selectedSession;
+  }, [selectedSession]);
+
+  useEffect(() => {
+    isRunningRef.current = isRunning;
+  }, [isRunning]);
 
   useEffect(() => {
     let active = true;
@@ -335,7 +368,7 @@ export function App() {
 
   function openSettings() {
     setSidebarMenuOpen(false);
-    setConversationMenuOpen(false);
+    setSessionMenu(null);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
@@ -352,12 +385,16 @@ export function App() {
     if (session.cwd) setCwd(session.cwd);
     setDetailPanelOpen(false);
     setSidebarMenuOpen(false);
-    setConversationMenuOpen(false);
+    setSessionMenu(null);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
     setPermissionMenuOpen(false);
+    if (session.unread) {
+      unreadSessionKeysRef.current.delete(sessionKey(session));
+      void updateLocalSessionState(session, { unread: false });
+    }
   }
 
   function startNewChat() {
@@ -366,12 +403,73 @@ export function App() {
     setLiveActivity(null);
     setPrompt("");
     setSidebarMenuOpen(false);
-    setConversationMenuOpen(false);
+    setSessionMenu(null);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
     setPermissionMenuOpen(false);
+  }
+
+  function applySessionList(nextSessions: LocalSession[]) {
+    setSessions(nextSessions);
+    setSelectedSession((current) => {
+      if (!current) return current;
+      return nextSessions.find((session) => sameSession(session, current)) ?? current;
+    });
+  }
+
+  async function updateLocalSessionState(session: LocalSession, patch: SessionStatePatch) {
+    const updateSessionState = window.codingx?.updateSessionState;
+    if (!updateSessionState) {
+      setSessions((current) => current.map((item) => (sameSession(item, session) ? { ...item, ...patch } : item)));
+      setSelectedSession((current) => (current && sameSession(current, session) ? { ...current, ...patch } : current));
+      return;
+    }
+
+    const nextSessions = await updateSessionState(session.id, session.provider, patch);
+    applySessionList(nextSessions);
+    if (typeof patch.name === "string") {
+      const nextTitle = patch.name;
+      transcriptCacheRef.current.delete(sessionKey(session));
+      setSelectedTranscript((current) => (current?.id === session.id && current.provider === session.provider ? { ...current, title: nextTitle } : current));
+    }
+  }
+
+  async function updateSessionStateById(providerId: ProviderId, sessionId: string, patch: SessionStatePatch) {
+    const updateSessionState = window.codingx?.updateSessionState;
+    if (!updateSessionState) return;
+
+    const nextSessions = await updateSessionState(sessionId, providerId, patch);
+    applySessionList(nextSessions);
+  }
+
+  function placeSessionMenu(session: LocalSession, x: number, y: number) {
+    setSessionMenu({
+      session,
+      x: Math.max(8, Math.min(x, window.innerWidth - 230)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 360))
+    });
+    setSidebarMenuOpen(false);
+    setProjectMenuOpen(false);
+    setModeMenuOpen(false);
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
+  }
+
+  function openSessionMenu(session: LocalSession, event: ReactMouseEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    placeSessionMenu(session, event.clientX || rect.left + 8, event.clientY || rect.bottom + 8);
+  }
+
+  function openSessionMenuFromButton(session: LocalSession, event: ReactMouseEvent<HTMLElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    placeSessionMenu(session, rect.left, rect.bottom + 6);
   }
 
   function selectProject(project: ProjectInfo) {
@@ -447,12 +545,41 @@ export function App() {
   }
 
   function applyChunk(chunk: ChatChunk) {
+    const chunkKey = `${chunk.provider}:${chunk.sessionId}`;
+    if (!foregroundChunkSessionRef.current && isRunningRef.current) {
+      foregroundChunkSessionRef.current = { id: chunk.sessionId, provider: chunk.provider };
+    }
+
+    const selected = selectedSessionRef.current;
+    const foreground = foregroundChunkSessionRef.current;
+    const isVisibleSession =
+      (selected?.id === chunk.sessionId && selected.provider === chunk.provider) ||
+      (foreground?.id === chunk.sessionId && foreground.provider === chunk.provider);
+
     if (chunk.kind === "done") {
+      runningSessionKeysRef.current.delete(chunkKey);
+      if (isVisibleSession) {
+        unreadSessionKeysRef.current.delete(chunkKey);
+      } else {
+        unreadSessionKeysRef.current.add(chunkKey);
+      }
+      void updateSessionStateById(chunk.provider, chunk.sessionId, { running: false, ...(isVisibleSession ? {} : { unread: true }) });
+      if (foreground?.id === chunk.sessionId && foreground.provider === chunk.provider) {
+        foregroundChunkSessionRef.current = null;
+      }
       setLiveActivity(null);
       setMessages((current) =>
         current.map((message) => (message.status === "streaming" ? { ...message, status: "complete" } : message))
       );
       return;
+    }
+
+    if (!runningSessionKeysRef.current.has(chunkKey) || (!isVisibleSession && !unreadSessionKeysRef.current.has(chunkKey))) {
+      runningSessionKeysRef.current.add(chunkKey);
+      if (!isVisibleSession) {
+        unreadSessionKeysRef.current.add(chunkKey);
+      }
+      void updateSessionStateById(chunk.provider, chunk.sessionId, { running: true, ...(isVisibleSession ? {} : { unread: true }) });
     }
 
     if (chunk.kind === "status") {
@@ -504,9 +631,18 @@ export function App() {
     event?.preventDefault();
     const text = prompt.trim();
     if (!text || isRunning) return;
+    const activeSessionAtSubmit = selectedSession;
+    const activeSessionKeyAtSubmit = activeSessionAtSubmit ? sessionKey(activeSessionAtSubmit) : null;
 
     setPrompt("");
     setIsRunning(true);
+    isRunningRef.current = true;
+    foregroundChunkSessionRef.current = activeSessionAtSubmit ? { id: activeSessionAtSubmit.id, provider: activeSessionAtSubmit.provider } : null;
+    if (activeSessionAtSubmit) {
+      runningSessionKeysRef.current.add(activeSessionKeyAtSubmit!);
+      unreadSessionKeysRef.current.delete(activeSessionKeyAtSubmit!);
+      await updateLocalSessionState(activeSessionAtSubmit, { running: true, unread: false });
+    }
     liveToolCountRef.current = 0;
     setLiveActivity({ phase: "thinking", text: "正在思考", updatedAt: Date.now() });
     setProjectMenuOpen(false);
@@ -531,7 +667,31 @@ export function App() {
         throw new Error("Electron preload is unavailable. Restart the desktop app to use agents.");
       }
 
-      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort, permissionMode, runMode, branch: branchRef, branchMode });
+      const result = await window.codingx.chat({
+        provider,
+        prompt: text,
+        cwd,
+        model: requestModel(provider, codexModel, claudeModel),
+        effort,
+        permissionMode,
+        runMode,
+        branch: branchRef,
+        branchMode,
+        sessionId: activeSessionAtSubmit?.id
+      });
+      if (window.codingx.scanLocalSessions) {
+        const nextSessions = await window.codingx.scanLocalSessions({ limit: 50 });
+        applySessionList(nextSessions);
+        const completedSession = nextSessions.find((session) => session.id === result.sessionId && session.provider === result.provider);
+        if (completedSession) {
+          runningSessionKeysRef.current.delete(sessionKey(completedSession));
+          unreadSessionKeysRef.current.delete(sessionKey(completedSession));
+          await updateLocalSessionState(completedSession, { running: false, unread: false });
+          if (!activeSessionAtSubmit) {
+            setSelectedSession(completedSession);
+          }
+        }
+      }
     } catch (error) {
       setMessages((current) => [
         ...current,
@@ -545,6 +705,12 @@ export function App() {
         }
       ]);
     } finally {
+      if (activeSessionAtSubmit) {
+        runningSessionKeysRef.current.delete(activeSessionKeyAtSubmit!);
+        await updateLocalSessionState(activeSessionAtSubmit, { running: false });
+      }
+      foregroundChunkSessionRef.current = null;
+      isRunningRef.current = false;
       setLiveActivity(null);
       setIsRunning(false);
     }
@@ -577,29 +743,21 @@ export function App() {
   return (
     <main className={`codex-shell ${sidebarResizing ? "resizing-sidebar" : ""}`}>
       <Sidebar
-        activeSessionId={selectedSession?.id ?? null}
-        conversationMenuOpen={conversationMenuOpen}
+        activeSessionKey={selectedSession ? sessionKey(selectedSession) : null}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
         sidebarResizing={sidebarResizing}
         sidebarMenuOpen={sidebarMenuOpen}
         sidebarWidth={sidebarWidth}
-        onConversationMenuOpen={() => {
-          setConversationMenuOpen(!conversationMenuOpen);
-          setSidebarMenuOpen(false);
-          setProjectMenuOpen(false);
-          setModeMenuOpen(false);
-          setBranchMenuOpen(false);
-          setProviderMenuOpen(false);
-          setPermissionMenuOpen(false);
-        }}
         onConversationSelect={selectSession}
+        onSessionMenuOpen={openSessionMenu}
+        onSessionPatch={(session, patch) => void updateLocalSessionState(session, patch)}
         onNewChat={startNewChat}
         onOpenSettings={openSettings}
         onSidebarResizeStart={startSidebarResize}
         onSidebarMenuOpen={() => {
           setSidebarMenuOpen(!sidebarMenuOpen);
-          setConversationMenuOpen(false);
+          setSessionMenu(null);
           setProjectMenuOpen(false);
           setModeMenuOpen(false);
           setBranchMenuOpen(false);
@@ -657,7 +815,7 @@ export function App() {
                   setProviderMenuOpen(false);
                   setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
-                  setConversationMenuOpen(false);
+                  setSessionMenu(null);
                 }}
                 setClaudeFast={setClaudeFast}
                 setClaudeModel={setClaudeModel}
@@ -671,7 +829,7 @@ export function App() {
                   setProviderMenuOpen(false);
                   setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
-                  setConversationMenuOpen(false);
+                  setSessionMenu(null);
                 }}
                 setProjectMenuOpen={(open) => {
                   setProjectMenuOpen(open);
@@ -680,7 +838,7 @@ export function App() {
                   setProviderMenuOpen(false);
                   setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
-                  setConversationMenuOpen(false);
+                  setSessionMenu(null);
                 }}
                 setProviderMenuOpen={(open) => {
                   setProviderMenuOpen(open);
@@ -689,7 +847,7 @@ export function App() {
                   setBranchMenuOpen(false);
                   setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
-                  setConversationMenuOpen(false);
+                  setSessionMenu(null);
                 }}
                 setPermissionMenuOpen={(open) => {
                   setPermissionMenuOpen(open);
@@ -698,7 +856,7 @@ export function App() {
                   setBranchMenuOpen(false);
                   setProviderMenuOpen(false);
                   setSidebarMenuOpen(false);
-                  setConversationMenuOpen(false);
+                  setSessionMenu(null);
                 }}
                 setPermissionMode={setPermissionMode}
                 setRunMode={setRunMode}
@@ -710,6 +868,8 @@ export function App() {
                 transcriptLoading={transcriptLoading}
                 liveActivity={liveActivity}
                 liveMessages={messages}
+                selectedSession={selectedSession}
+                onSessionMenuOpen={openSessionMenuFromButton}
               />
             ) : messages.length === 0 ? (
               <div className="empty-center">
@@ -751,7 +911,7 @@ export function App() {
                     setProviderMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setClaudeFast={setClaudeFast}
                   setClaudeModel={setClaudeModel}
@@ -765,7 +925,7 @@ export function App() {
                     setProviderMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setProjectMenuOpen={(open) => {
                     setProjectMenuOpen(open);
@@ -774,7 +934,7 @@ export function App() {
                     setProviderMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setProviderMenuOpen={(open) => {
                     setProviderMenuOpen(open);
@@ -783,7 +943,7 @@ export function App() {
                     setBranchMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setPermissionMenuOpen={(open) => {
                     setPermissionMenuOpen(open);
@@ -792,7 +952,7 @@ export function App() {
                     setBranchMenuOpen(false);
                     setProviderMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setPermissionMode={setPermissionMode}
                   setRunMode={setRunMode}
@@ -845,7 +1005,7 @@ export function App() {
                     setProviderMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setClaudeFast={setClaudeFast}
                   setClaudeModel={setClaudeModel}
@@ -859,7 +1019,7 @@ export function App() {
                     setProviderMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setProjectMenuOpen={(open) => {
                     setProjectMenuOpen(open);
@@ -868,7 +1028,7 @@ export function App() {
                     setProviderMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setProviderMenuOpen={(open) => {
                     setProviderMenuOpen(open);
@@ -877,7 +1037,7 @@ export function App() {
                     setBranchMenuOpen(false);
                     setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setPermissionMenuOpen={(open) => {
                     setPermissionMenuOpen(open);
@@ -886,7 +1046,7 @@ export function App() {
                     setBranchMenuOpen(false);
                     setProviderMenuOpen(false);
                     setSidebarMenuOpen(false);
-                    setConversationMenuOpen(false);
+                    setSessionMenu(null);
                   }}
                   setPermissionMode={setPermissionMode}
                   setRunMode={setRunMode}
@@ -897,20 +1057,51 @@ export function App() {
             )}
         </div>
       </section>
+      {sessionMenu ? (
+        <SessionContextMenu
+          anchor={{ ...sessionMenu, session: sessions.find((session) => sameSession(session, sessionMenu.session)) ?? sessionMenu.session }}
+          onClose={() => setSessionMenu(null)}
+          onOpenFinder={(session) => {
+            setSessionMenu(null);
+            void window.codingx?.openSessionInFinder?.(session.id, session.provider, session.cwd);
+          }}
+          onPatch={(session, patch) => {
+            setSessionMenu(null);
+            void updateLocalSessionState(session, patch);
+          }}
+          onRename={(session) => {
+            setSessionMenu(null);
+            setRenameSessionTarget(session);
+          }}
+        />
+      ) : null}
+      {renameSessionTarget ? (
+        <RenameSessionDialog
+          session={renameSessionTarget}
+          onCancel={() => setRenameSessionTarget(null)}
+          onSave={(name) => {
+            const cleanName = name.trim();
+            if (!cleanName) return;
+            const target = renameSessionTarget;
+            setRenameSessionTarget(null);
+            void updateLocalSessionState(target, { name: cleanName });
+          }}
+        />
+      ) : null}
     </main>
   );
 }
 
 function Sidebar({
-  activeSessionId,
-  conversationMenuOpen,
+  activeSessionKey,
   onConversationSelect,
+  onSessionMenuOpen,
+  onSessionPatch,
   sessions,
   sessionsLoading,
   sidebarResizing,
   sidebarMenuOpen,
   sidebarWidth,
-  onConversationMenuOpen,
   onOpenSettings,
   onNewChat,
   onSidebarMenuOpen,
@@ -918,15 +1109,15 @@ function Sidebar({
   onSidebarWidthDelta,
   onSidebarWidthSet
 }: {
-  activeSessionId: string | null;
-  conversationMenuOpen: boolean;
+  activeSessionKey: string | null;
   onConversationSelect: (session: LocalSession) => void;
+  onSessionMenuOpen: (session: LocalSession, event: ReactMouseEvent<HTMLElement>) => void;
+  onSessionPatch: (session: LocalSession, patch: SessionStatePatch) => void;
   sessions: LocalSession[];
   sessionsLoading: boolean;
   sidebarResizing: boolean;
   sidebarMenuOpen: boolean;
   sidebarWidth: number;
-  onConversationMenuOpen: () => void;
   onNewChat: () => void;
   onOpenSettings: () => void;
   onSidebarMenuOpen: () => void;
@@ -939,9 +1130,20 @@ function Sidebar({
   const [organizeMode, setOrganizeMode] = useState<SidebarOrganizeMode>("time");
   const [sortMode, setSortMode] = useState<SidebarSortMode>("updatedAt");
   const [archivedSessionKeys, setArchivedSessionKeys] = useState<Set<string>>(() => new Set());
+  const availableSessions = useMemo(
+    () => sessions.filter((session) => !archivedSessionKeys.has(sessionKey(session))),
+    [archivedSessionKeys, sessions]
+  );
+  const pinnedSessions = useMemo(
+    () =>
+      availableSessions
+        .filter((session) => session.pinned)
+        .sort((left, right) => (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) || compareSessionsByTime(left, right, sortMode)),
+    [availableSessions, sortMode]
+  );
   const sortedSessions = useMemo(
-    () => organizeSessions(sessions.filter((session) => !archivedSessionKeys.has(sessionKey(session))), organizeMode, sortMode),
-    [archivedSessionKeys, organizeMode, sessions, sortMode]
+    () => organizeSessions(availableSessions.filter((session) => !session.pinned), organizeMode, sortMode),
+    [availableSessions, organizeMode, sortMode]
   );
   const visibleSessions = sortedSessions.slice(0, visibleSessionCount);
   const hasHiddenSessions = visibleSessionCount < sortedSessions.length;
@@ -983,6 +1185,26 @@ function Sidebar({
       </nav>
 
       <section className="chat-list-block">
+        {pinnedSessions.length > 0 ? (
+          <>
+            <div className="chat-list-heading conversation-group-heading">
+              <span>置顶</span>
+            </div>
+            <div className="conversation-list pinned-list">
+              {pinnedSessions.map((item) => (
+                <ConversationRow
+                  key={`${item.provider}-${item.id}`}
+                  active={sessionKey(item) === activeSessionKey}
+                  item={item}
+                  sortMode={sortMode}
+                  onSelect={onConversationSelect}
+                  onMenuOpen={onSessionMenuOpen}
+                  onPatch={onSessionPatch}
+                />
+              ))}
+            </div>
+          </>
+        ) : null}
         <div className="chat-list-heading">
           <span>所有对话</span>
           <div>
@@ -1015,27 +1237,18 @@ function Sidebar({
         ) : null}
         <div className="conversation-list">
           {sessionsLoading ? <p className="conversation-empty">加载本地对话...</p> : null}
-          {!sessionsLoading && sortedSessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
-          {visibleSessions.map((item, index) => {
-            const isCurrent = index === 0;
-            return (
-              <button
-                key={`${item.provider}-${item.id}`}
-                className={`${item.id === activeSessionId ? "selected" : ""} ${isCurrent ? "current" : ""}`}
-                title={`${item.provider}: ${item.cwd || item.id}`}
-                type="button"
-                onClick={() => onConversationSelect(item)}
-              >
-                <span className="conversation-title">{sessionTitle(item)}</span>
-                {isCurrent ? (
-                  <span className="conversation-dot" aria-hidden="true" />
-                ) : (
-                  <CornerUpRight size={14} />
-                )}
-                {isCurrent ? null : <span className="conversation-time">{formatRelativeTime(sessionSortValue(item, sortMode))}</span>}
-              </button>
-            );
-          })}
+          {!sessionsLoading && availableSessions.length === 0 ? <p className="conversation-empty">未找到本地对话</p> : null}
+          {visibleSessions.map((item) => (
+            <ConversationRow
+              key={`${item.provider}-${item.id}`}
+              active={sessionKey(item) === activeSessionKey}
+              item={item}
+              sortMode={sortMode}
+              onSelect={onConversationSelect}
+              onMenuOpen={onSessionMenuOpen}
+              onPatch={onSessionPatch}
+            />
+          ))}
           {!sessionsLoading && hasHiddenSessions ? (
             <button
               className="conversation-list-toggle"
@@ -1051,7 +1264,6 @@ function Sidebar({
             </button>
           ) : null}
         </div>
-        {conversationMenuOpen ? <ConversationMenu /> : null}
       </section>
 
       <div className="sidebar-footer">
@@ -1088,6 +1300,73 @@ function Sidebar({
         onPointerDown={onSidebarResizeStart}
       />
     </aside>
+  );
+}
+
+function ConversationRow({
+  active,
+  item,
+  sortMode,
+  onSelect,
+  onMenuOpen,
+  onPatch
+}: {
+  active: boolean;
+  item: LocalSession;
+  sortMode: SidebarSortMode;
+  onSelect: (session: LocalSession) => void;
+  onMenuOpen: (session: LocalSession, event: ReactMouseEvent<HTMLElement>) => void;
+  onPatch: (session: LocalSession, patch: SessionStatePatch) => void;
+}) {
+  return (
+    <div
+      className={`conversation-row ${active ? "selected" : ""} ${item.pinned ? "pinned" : ""} ${item.running ? "running" : ""}`}
+      title={`${item.provider}: ${item.cwd || item.id}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(item)}
+      onContextMenu={(event) => onMenuOpen(item, event)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect(item);
+        }
+      }}
+    >
+      {item.pinned ? (
+        <button
+          aria-label="取消置顶"
+          className="conversation-pin-button"
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onPatch(item, { pinned: false });
+          }}
+        >
+          <Pin size={12} />
+        </button>
+      ) : null}
+      <span className="conversation-title">{sessionTitle(item)}</span>
+      <span className="conversation-spacer" />
+      {item.running ? (
+        <span className="conversation-status-spinner" aria-label="运行中" />
+      ) : item.unread ? (
+        <span className="conversation-unread-dot" aria-label="未读" />
+      ) : (
+        <>
+          <CornerUpRight className="conversation-turn-icon" size={14} />
+          <span className="conversation-time">{formatRelativeTime(sessionSortValue(item, sortMode))}</span>
+        </>
+      )}
+      <button
+        aria-label="会话操作"
+        className="conversation-row-menu"
+        type="button"
+        onClick={(event) => onMenuOpen(item, event)}
+      >
+        <MoreHorizontal size={15} />
+      </button>
+    </div>
   );
 }
 
@@ -1171,44 +1450,130 @@ function SidebarSortMenu({
   );
 }
 
-function ConversationMenu() {
+function SessionContextMenu({
+  anchor,
+  onClose,
+  onOpenFinder,
+  onPatch,
+  onRename
+}: {
+  anchor: SessionMenuAnchor;
+  onClose: () => void;
+  onOpenFinder: (session: LocalSession) => void;
+  onPatch: (session: LocalSession, patch: SessionStatePatch) => void;
+  onRename: (session: LocalSession) => void;
+}) {
+  const session = anchor.session;
   return (
-    <div className="sidebar-popover conversation-menu-popover">
-      <button type="button">
-        <Archive size={16} />
-        置顶对话
+    <div className="sidebar-popover session-context-menu" style={{ left: anchor.x, top: anchor.y }}>
+      <button type="button" onClick={() => onPatch(session, { pinned: !session.pinned })}>
+        <Pin size={16} />
+        {session.pinned ? "取消置顶" : "置顶对话"}
         <small>⌥⌘P</small>
       </button>
-      <button type="button">
+      <button type="button" onClick={() => onRename(session)}>
         <Edit3 size={16} />
         重命名对话
         <small>⌥⌘R</small>
       </button>
-      <button type="button">
+      <button type="button" disabled>
         <Archive size={16} />
         归档对话
         <small>⇧⌘A</small>
       </button>
+      <button type="button" onClick={() => onPatch(session, { unread: !session.unread })}>
+        <Circle size={16} />
+        {session.unread ? "标记为已读" : "标记为未读"}
+      </button>
       <div className="menu-divider" />
-      <button type="button">
+      <button type="button" onClick={() => onOpenFinder(session)}>
+        <Folder size={16} />
+        在“访达”中打开
+      </button>
+      <button type="button" onClick={() => {
+        copyToClipboard(session.cwd || "");
+        onClose();
+      }}>
         <Folder size={16} />
         复制工作目录
         <small>⇧⌘C</small>
       </button>
-      <button type="button">
+      <button type="button" onClick={() => {
+        copyToClipboard(session.id);
+        onClose();
+      }}>
         <Command size={16} />
         复制会话 ID
         <small>⌥⌘C</small>
       </button>
-      <button type="button">
+      <button type="button" disabled>
         <Archive size={16} />
         复制深度链接
         <small>⌥⌘L</small>
       </button>
-      <button type="button">
-        <Archive size={16} />
-        复制为 Markdown
+      <div className="menu-divider" />
+      <button type="button" disabled>
+        <CornerUpRight size={16} />
+        派生到本地
       </button>
+      <button type="button" disabled>
+        <CornerUpRight size={16} />
+        派生到新工作树
+      </button>
+      <button type="button" disabled>
+        <PanelLeft size={16} />
+        在新窗口中打开
+      </button>
+    </div>
+  );
+}
+
+function RenameSessionDialog({
+  session,
+  onCancel,
+  onSave
+}: {
+  session: LocalSession;
+  onCancel: () => void;
+  onSave: (name: string) => void;
+}) {
+  const [value, setValue] = useState(sessionTitle(session));
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [session.id, session.provider]);
+
+  return (
+    <div
+      className="rename-dialog-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <form
+        className="rename-dialog"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave(value);
+        }}
+      >
+        <button aria-label="关闭" className="rename-dialog-close" type="button" onClick={onCancel}>
+          ×
+        </button>
+        <h2>重命名对话</h2>
+        <p>保持简短且易于识别</p>
+        <input ref={inputRef} value={value} onChange={(event) => setValue(event.target.value)} />
+        <div className="rename-dialog-actions">
+          <button type="button" onClick={onCancel}>取消</button>
+          <button type="submit">保存</button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -1822,7 +2187,9 @@ function ChatDetailView({
   transcript,
   transcriptLoading,
   liveActivity,
-  liveMessages
+  liveMessages,
+  selectedSession,
+  onSessionMenuOpen
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
   branchMenuOpen: boolean;
@@ -1873,6 +2240,8 @@ function ChatDetailView({
   transcriptLoading: boolean;
   liveActivity: LiveActivity | null;
   liveMessages: AgentMessage[];
+  selectedSession: LocalSession | null;
+  onSessionMenuOpen: (session: LocalSession, event: ReactMouseEvent<HTMLElement>) => void;
 }) {
   const displayTitle = cleanSessionTitle(transcript?.title || title);
   const turns = transcript?.turns ?? [];
@@ -1921,7 +2290,14 @@ function ChatDetailView({
     <div className={`chat-detail-shell ${detailPanelOpen ? "with-side-panel" : "side-panel-closed"}`}>
       <header className="chat-detail-header">
         <h2>{displayTitle}</h2>
-        <button aria-label="Conversation options" className="chat-header-more" type="button">
+        <button
+          aria-label="Conversation options"
+          className="chat-header-more"
+          type="button"
+          onClick={(event) => {
+            if (selectedSession) onSessionMenuOpen(selectedSession, event);
+          }}
+        >
           <MoreHorizontal size={17} />
         </button>
       </header>
@@ -2203,6 +2579,10 @@ function sessionTitle(session: LocalSession): string {
 
 function sessionKey(session: LocalSession): string {
   return `${session.provider}:${session.id}`;
+}
+
+function sameSession(left: LocalSession, right: LocalSession): boolean {
+  return left.id === right.id && left.provider === right.provider;
 }
 
 function sessionProjectName(session: LocalSession): string {
