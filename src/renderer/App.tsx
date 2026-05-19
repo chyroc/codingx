@@ -32,6 +32,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   TerminalSquare,
   Zap
@@ -91,9 +92,9 @@ const claudeModelOptions: Array<{ value: ClaudeModelId; label: string }> = [
 ];
 
 const permissionOptions: Array<{ value: AgentPermissionMode; label: string; icon: ReactNode }> = [
-  { value: "default", label: "默认权限", icon: <Hand size={16} /> },
-  { value: "auto", label: "自动审核", icon: <TerminalSquare size={16} /> },
-  { value: "full", label: "完全访问权限", icon: <ShieldAlert size={16} /> }
+  { value: "default", label: "默认权限", icon: <Hand size={15} /> },
+  { value: "auto", label: "自动审查", icon: <ShieldCheck size={15} /> },
+  { value: "full", label: "完全访问权限", icon: <ShieldAlert size={15} /> }
 ];
 
 const runModeOptions: Array<{ value: AgentRunMode; label: string; icon: ReactNode }> = [
@@ -1251,7 +1252,7 @@ function Composer({
   const [modelSubmenu, setModelSubmenu] = useState<ModelSubmenu>(null);
   const displayModel = provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel);
   const displayEffort = effortLabel(effort);
-  const permissionLabel = permissionOptions.find((option) => option.value === permissionMode)?.label ?? "完全访问权限";
+  const permissionOption = permissionOptions.find((option) => option.value === permissionMode) ?? permissionOptions[2];
   const runModeOption = runModeOptions.find((option) => option.value === runMode) ?? runModeOptions[0];
 
   useEffect(() => {
@@ -1278,9 +1279,9 @@ function Composer({
           <button className="plain-plus" aria-label="Attach" type="button">
             <Plus size={21} />
           </button>
-          <button className={`permission-chip ${permissionMenuOpen ? "open" : ""}`} type="button" onClick={() => setPermissionMenuOpen(!permissionMenuOpen)}>
-            <ShieldAlert size={15} />
-            {permissionLabel}
+          <button className={`permission-chip permission-${permissionMode} ${permissionMenuOpen ? "open" : ""}`} type="button" onClick={() => setPermissionMenuOpen(!permissionMenuOpen)}>
+            {permissionOption.icon}
+            {permissionOption.label}
             <ChevronDown size={14} />
           </button>
         </div>
@@ -1375,7 +1376,7 @@ function PermissionMenu({
   return (
     <div className="floating-menu permission-menu">
       {permissionOptions.map((option) => (
-        <button key={option.value} type="button" onClick={() => onSelectPermission(option.value)}>
+        <button className={`permission-option permission-${option.value} ${permissionMode === option.value ? "active" : ""}`} key={option.value} type="button" onClick={() => onSelectPermission(option.value)}>
           {option.icon}
           <span>{option.label}</span>
           {permissionMode === option.value ? <Check size={16} /> : null}
@@ -2338,7 +2339,7 @@ function GeneralSettings() {
       <section className="settings-group">
         <h3>权限</h3>
         <SettingRow title="默认权限" description="默认情况下，Codex 可以读取并编辑其工作区中的文件。必要时，它可以请求额外的访问权限。" enabled />
-        <SettingRow title="自动审核" description="Codex 可以读取和编辑其工作区中的文件。Codex 会自动审核额外访问权限请求。" enabled />
+        <SettingRow title="自动审查" description="Codex 可以读取和编辑其工作区中的文件。Codex 会自动审查额外访问权限请求。" enabled />
         <SettingRow title="完全访问权限" description="当 Codex 以完全访问权限运行时，无需你批准，即可编辑你的电脑上的任何文件并运行联网命令。" enabled />
       </section>
 

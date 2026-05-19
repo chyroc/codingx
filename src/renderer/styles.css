@@ -534,8 +534,28 @@ button {
   height: 30px;
   padding: 0 7px;
   border-radius: 15px;
-  color: var(--orange);
   font-size: 15px;
+  font-weight: 560;
+}
+
+.permission-chip svg,
+.permission-option svg {
+  color: currentColor;
+}
+
+.permission-chip.permission-default,
+.permission-option.permission-default svg:first-child {
+  color: #858a90;
+}
+
+.permission-chip.permission-auto,
+.permission-option.permission-auto svg:first-child {
+  color: #2287ff;
+}
+
+.permission-chip.permission-full,
+.permission-option.permission-full svg:first-child {
+  color: var(--orange);
   font-weight: 620;
 }
 
