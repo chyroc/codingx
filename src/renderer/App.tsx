@@ -36,7 +36,7 @@ import {
   TerminalSquare,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentSettings, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -96,6 +96,11 @@ const permissionOptions: Array<{ value: AgentPermissionMode; label: string; icon
   { value: "full", label: "完全访问权限", icon: <ShieldAlert size={16} /> }
 ];
 
+const runModeOptions: Array<{ value: AgentRunMode; label: string; icon: ReactNode }> = [
+  { value: "local", label: "在本地处理", icon: <Laptop size={16} /> },
+  { value: "worktree", label: "新工作树", icon: <CornerUpRight size={16} /> }
+];
+
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
@@ -109,6 +114,7 @@ export function App() {
   const [claudeFast, setClaudeFast] = useState(false);
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
   const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>("full");
+  const [runMode, setRunMode] = useState<AgentRunMode>("local");
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
@@ -506,7 +512,7 @@ export function App() {
         throw new Error("Electron preload is unavailable. Restart the desktop app to use agents.");
       }
 
-      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort, permissionMode });
+      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort, permissionMode, runMode, branch: branchName });
     } catch (error) {
       setMessages((current) => [
         ...current,
@@ -581,6 +587,7 @@ export function App() {
                 modeMenuOpen={modeMenuOpen}
                 permissionMenuOpen={permissionMenuOpen}
                 permissionMode={permissionMode}
+                runMode={runMode}
                 onAddProjectDirectory={addProjectDirectory}
                 onCreateBranch={createBranch}
                 onProviderChange={setProvider}
@@ -644,6 +651,7 @@ export function App() {
                   setConversationMenuOpen(false);
                 }}
                 setPermissionMode={setPermissionMode}
+                setRunMode={setRunMode}
                 setPrompt={setPrompt}
                 submit={submit}
                 title={sessionTitle(selectedSession)}
@@ -671,6 +679,7 @@ export function App() {
                   modeMenuOpen={modeMenuOpen}
                   permissionMenuOpen={permissionMenuOpen}
                   permissionMode={permissionMode}
+                  runMode={runMode}
                   onAddProjectDirectory={addProjectDirectory}
                   onCreateBranch={createBranch}
                   onProviderChange={setProvider}
@@ -734,6 +743,7 @@ export function App() {
                     setConversationMenuOpen(false);
                   }}
                   setPermissionMode={setPermissionMode}
+                  setRunMode={setRunMode}
                   setPrompt={setPrompt}
                   submit={submit}
                 />
@@ -761,6 +771,7 @@ export function App() {
                   modeMenuOpen={modeMenuOpen}
                   permissionMenuOpen={permissionMenuOpen}
                   permissionMode={permissionMode}
+                  runMode={runMode}
                   onAddProjectDirectory={addProjectDirectory}
                   onCreateBranch={createBranch}
                   onProviderChange={setProvider}
@@ -824,6 +835,7 @@ export function App() {
                     setConversationMenuOpen(false);
                   }}
                   setPermissionMode={setPermissionMode}
+                  setRunMode={setRunMode}
                   setPrompt={setPrompt}
                   submit={submit}
                 />
@@ -1164,6 +1176,7 @@ function Composer({
   modeMenuOpen,
   permissionMenuOpen,
   permissionMode,
+  runMode,
   onAddProjectDirectory,
   onCreateBranch,
   onProviderChange,
@@ -1187,6 +1200,7 @@ function Composer({
   setPermissionMode,
   setProjectMenuOpen,
   setProviderMenuOpen,
+  setRunMode,
   setPrompt,
   submit,
   compact = false
@@ -1205,6 +1219,7 @@ function Composer({
   modeMenuOpen: boolean;
   permissionMenuOpen: boolean;
   permissionMode: AgentPermissionMode;
+  runMode: AgentRunMode;
   onAddProjectDirectory: () => void;
   onCreateBranch: () => void;
   onProviderChange: (provider: ProviderId) => void;
@@ -1228,6 +1243,7 @@ function Composer({
   setPermissionMode: (mode: AgentPermissionMode) => void;
   setProjectMenuOpen: (open: boolean) => void;
   setProviderMenuOpen: (open: boolean) => void;
+  setRunMode: (mode: AgentRunMode) => void;
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   compact?: boolean;
@@ -1236,6 +1252,7 @@ function Composer({
   const displayModel = provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel);
   const displayEffort = effortLabel(effort);
   const permissionLabel = permissionOptions.find((option) => option.value === permissionMode)?.label ?? "完全访问权限";
+  const runModeOption = runModeOptions.find((option) => option.value === runMode) ?? runModeOptions[0];
 
   useEffect(() => {
     if (!providerMenuOpen) setModelSubmenu(null);
@@ -1292,9 +1309,9 @@ function Composer({
               {projectName}
               <ChevronDown size={13} />
             </button>
-            <button className="context-pill" type="button" onClick={() => setModeMenuOpen(!modeMenuOpen)}>
-              <Laptop size={16} />
-              本地模式
+            <button className={`context-pill ${modeMenuOpen ? "open" : ""}`} type="button" onClick={() => setModeMenuOpen(!modeMenuOpen)}>
+              {runModeOption.icon}
+              {runModeOption.value === "local" ? "本地模式" : runModeOption.label}
               <ChevronDown size={13} />
             </button>
             <button className={`context-pill ${branchMenuOpen ? "open" : ""}`} type="button" onClick={() => setBranchMenuOpen(!branchMenuOpen)}>
@@ -1305,7 +1322,15 @@ function Composer({
           </div>
 
           {projectMenuOpen ? <ProjectMenu projects={projects} selectedProjectPath={projectPath} onAddProjectDirectory={onAddProjectDirectory} onSelectProject={onSelectProject} /> : null}
-          {modeMenuOpen ? <ModeMenu /> : null}
+          {modeMenuOpen ? (
+            <ModeMenu
+              runMode={runMode}
+              onSelectRunMode={(mode) => {
+                setRunMode(mode);
+                setModeMenuOpen(false);
+              }}
+            />
+          ) : null}
           {branchMenuOpen ? <BranchMenu branches={branches} currentBranch={branchName} loading={branchesLoading} onCreateBranch={onCreateBranch} onSelectBranch={onSelectBranch} /> : null}
         </>
       ) : null}
@@ -1399,29 +1424,23 @@ function ProjectMenu({
   );
 }
 
-function ModeMenu() {
+function ModeMenu({
+  onSelectRunMode,
+  runMode
+}: {
+  onSelectRunMode: (mode: AgentRunMode) => void;
+  runMode: AgentRunMode;
+}) {
   return (
     <div className="floating-menu mode-menu">
       <p>启动模式</p>
-      <button type="button">
-        <Laptop size={16} />
-        在本地处理
-        <Check size={16} />
-      </button>
-      <button type="button">
-        <CornerUpRight size={16} />
-        新工作树
-      </button>
-      <button type="button">
-        <Bot size={16} />
-        云端
-      </button>
-      <div className="menu-divider" />
-      <button type="button">
-        <Gauge size={16} />
-        剩余额度
-        <ChevronDown size={15} />
-      </button>
+      {runModeOptions.map((option) => (
+        <button key={option.value} type="button" onClick={() => onSelectRunMode(option.value)}>
+          {option.icon}
+          {option.label}
+          {runMode === option.value ? <Check size={16} /> : null}
+        </button>
+      ))}
     </div>
   );
 }
@@ -1642,6 +1661,7 @@ function ChatDetailView({
   modeMenuOpen,
   permissionMenuOpen,
   permissionMode,
+  runMode,
   onAddProjectDirectory,
   onCreateBranch,
   onProviderChange,
@@ -1665,6 +1685,7 @@ function ChatDetailView({
   setPermissionMode,
   setProjectMenuOpen,
   setProviderMenuOpen,
+  setRunMode,
   setPrompt,
   submit,
   title,
@@ -1688,6 +1709,7 @@ function ChatDetailView({
   modeMenuOpen: boolean;
   permissionMenuOpen: boolean;
   permissionMode: AgentPermissionMode;
+  runMode: AgentRunMode;
   onAddProjectDirectory: () => void;
   onCreateBranch: () => void;
   onProviderChange: (provider: ProviderId) => void;
@@ -1711,6 +1733,7 @@ function ChatDetailView({
   setPermissionMode: (mode: AgentPermissionMode) => void;
   setProjectMenuOpen: (open: boolean) => void;
   setProviderMenuOpen: (open: boolean) => void;
+  setRunMode: (mode: AgentRunMode) => void;
   setPrompt: (prompt: string) => void;
   submit: (event?: FormEvent) => void;
   title: string;
@@ -1812,6 +1835,7 @@ function ChatDetailView({
           modeMenuOpen={modeMenuOpen}
           permissionMenuOpen={permissionMenuOpen}
           permissionMode={permissionMode}
+          runMode={runMode}
           onAddProjectDirectory={onAddProjectDirectory}
           onCreateBranch={onCreateBranch}
           onProviderChange={onProviderChange}
@@ -1835,6 +1859,7 @@ function ChatDetailView({
           setPermissionMode={setPermissionMode}
           setProjectMenuOpen={setProjectMenuOpen}
           setProviderMenuOpen={setProviderMenuOpen}
+          setRunMode={setRunMode}
           setPrompt={setPrompt}
           submit={submit}
           compact

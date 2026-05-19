@@ -2,6 +2,8 @@ export type ProviderId = "claude" | "codex";
 
 export type AgentPermissionMode = "default" | "auto" | "full";
 
+export type AgentRunMode = "local" | "worktree";
+
 export type AgentRole = "user" | "assistant" | "system" | "tool";
 
 export type AgentMessage = {
@@ -20,6 +22,8 @@ export type ChatRequest = {
   model?: string;
   effort?: "low" | "medium" | "high" | "max";
   permissionMode?: AgentPermissionMode;
+  runMode?: AgentRunMode;
+  branch?: string;
   sessionId?: string;
   env?: Record<string, string>;
 };
