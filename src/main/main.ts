@@ -135,19 +135,68 @@ async function hasNodePackage(packageName: string): Promise<boolean> {
 
 async function listGitBranches(cwd: string): Promise<BranchInfo[]> {
   try {
-    const [{ stdout: branchOutput }, { stdout: currentOutput }] = await Promise.all([
+    const [{ stdout: localOutput }, { stdout: remoteOutput }, { stdout: currentOutput }, { stdout: statusOutput }] = await Promise.all([
       execFileAsync("git", ["branch", "--format=%(refname:short)"], { cwd, timeout: 5000 }),
-      execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 5000 })
+      execFileAsync("git", ["branch", "-r", "--format=%(refname:short)"], { cwd, timeout: 5000 }),
+      execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 5000 }),
+      execFileAsync("git", ["status", "--porcelain"], { cwd, timeout: 5000 })
     ]);
     const currentBranch = String(currentOutput).trim();
-    return String(branchOutput)
-      .split("\n")
-      .map((branch) => branch.trim())
-      .filter(Boolean)
-      .map((branch) => ({ name: branch, current: branch === currentBranch }));
+    const hasWorkingChanges = String(statusOutput).trim().length > 0;
+    const localBranches = prioritizeCurrentBranch(parseGitBranchLines(String(localOutput)), currentBranch);
+    const remoteBranches = parseGitBranchLines(String(remoteOutput))
+      .filter((branch) => !branch.includes(" -> ") && !branch.endsWith("/HEAD"))
+      .sort((left, right) => left.localeCompare(right));
+    const branches: BranchInfo[] = [];
+
+    if (hasWorkingChanges && currentBranch && currentBranch !== "HEAD") {
+      branches.push({ name: currentBranch, ref: currentBranch, current: true, mode: "working", dirty: true });
+    }
+
+    branches.push(
+      ...localBranches.map((branch) => ({
+        name: branch,
+        ref: branch,
+        current: branch === currentBranch,
+        mode: "clean" as const
+      }))
+    );
+
+    branches.push(
+      ...remoteBranches.map((branch) => ({
+        name: branch.replace(/^origin\//, ""),
+        ref: branch,
+        current: false,
+        remote: true,
+        mode: "clean" as const
+      }))
+    );
+
+    const seen = new Set<string>();
+    return branches.filter((branch) => {
+      const key = `${branch.mode || "clean"}:${branch.ref || branch.name}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   } catch {
     return [];
   }
+}
+
+function parseGitBranchLines(output: string): string[] {
+  return output
+    .split("\n")
+    .map((branch) => branch.trim())
+    .filter(Boolean);
+}
+
+function prioritizeCurrentBranch(branches: string[], currentBranch: string): string[] {
+  return [...branches].sort((left, right) => {
+    if (left === currentBranch) return -1;
+    if (right === currentBranch) return 1;
+    return left.localeCompare(right);
+  });
 }
 
 async function checkoutGitBranch(cwd: string, branch: string): Promise<void> {

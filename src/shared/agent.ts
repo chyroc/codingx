@@ -4,6 +4,8 @@ export type AgentPermissionMode = "default" | "auto" | "full";
 
 export type AgentRunMode = "local" | "worktree";
 
+export type BranchSelectionMode = "clean" | "working";
+
 export type AgentRole = "user" | "assistant" | "system" | "tool";
 
 export type AgentMessage = {
@@ -24,6 +26,7 @@ export type ChatRequest = {
   permissionMode?: AgentPermissionMode;
   runMode?: AgentRunMode;
   branch?: string;
+  branchMode?: BranchSelectionMode;
   sessionId?: string;
   env?: Record<string, string>;
 };
@@ -105,6 +108,10 @@ export type ProjectInfo = {
 export type BranchInfo = {
   name: string;
   current: boolean;
+  ref?: string;
+  remote?: boolean;
+  mode?: BranchSelectionMode;
+  dirty?: boolean;
 };
 
 export type AgentEnvironmentVariable = {

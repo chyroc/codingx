@@ -679,8 +679,8 @@ button {
 .branch-menu {
   left: 294px;
   top: 156px;
-  width: 462px;
-  padding: 12px 17px 13px;
+  width: 342px;
+  padding: 9px 11px 13px;
 }
 
 .provider-menu {
@@ -744,18 +744,13 @@ button {
 }
 
 .branch-options {
-  max-height: 278px;
+  max-height: 286px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: 0;
 }
 
 .branch-options::-webkit-scrollbar {
-  width: 6px;
-}
-
-.branch-options::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: #d7d9dc;
+  display: none;
 }
 
 .floating-menu button {
@@ -804,6 +799,15 @@ button {
   line-height: 1.25;
 }
 
+.branch-pill-working svg:first-child,
+.branch-option-working svg:first-child {
+  color: #6d98d8;
+}
+
+.branch-option-working {
+  min-height: 48px;
+}
+
 .floating-menu button:hover {
   background: #f2f3f3;
 }
@@ -836,7 +840,7 @@ button {
 }
 
 .branch-menu p {
-  margin: 13px 3px 8px;
+  margin: 13px 3px 7px;
   font-size: 15px;
   font-weight: 540;
 }

@@ -37,7 +37,7 @@ import {
   TerminalSquare,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, BranchInfo, BranchSelectionMode, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -133,6 +133,8 @@ export function App() {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [branches, setBranches] = useState<BranchInfo[]>([]);
   const [branchName, setBranchName] = useState("master");
+  const [branchRef, setBranchRef] = useState("master");
+  const [branchMode, setBranchMode] = useState<BranchSelectionMode>("clean");
   const [branchesLoading, setBranchesLoading] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptCacheRef = useRef(new Map<string, SessionTranscript | null>());
@@ -279,6 +281,8 @@ export function App() {
     if (!listBranches) {
       setBranches([]);
       setBranchName("master");
+      setBranchRef("master");
+      setBranchMode("clean");
       return () => {
         active = false;
       };
@@ -289,12 +293,14 @@ export function App() {
       .then((projectBranches) => {
         if (!active) return;
         setBranches(projectBranches);
-        setBranchName(projectBranches.find((branch) => branch.current)?.name || projectBranches[0]?.name || "master");
+        applySelectedBranchState(preferredBranch(projectBranches));
       })
       .catch(() => {
         if (!active) return;
         setBranches([]);
         setBranchName("master");
+        setBranchRef("master");
+        setBranchMode("clean");
       })
       .finally(() => {
         if (active) setBranchesLoading(false);
@@ -370,28 +376,18 @@ export function App() {
     }
   }
 
-  async function selectBranch(branch: BranchInfo) {
+  function applySelectedBranchState(branch: BranchInfo | null) {
+    const nextName = branch?.name || "master";
+    setBranchName(nextName);
+    setBranchRef(branch?.ref || nextName);
+    setBranchMode(branch?.mode || "clean");
+  }
+
+  function selectBranch(branch: BranchInfo) {
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
     setPermissionMenuOpen(false);
-    if (branch.current) return;
-
-    const checkoutBranch = window.codingx?.checkoutBranch;
-    if (!checkoutBranch) {
-      setBranchName(branch.name);
-      return;
-    }
-
-    setBranchesLoading(true);
-    try {
-      const projectBranches = await checkoutBranch(cwd, branch.name);
-      setBranches(projectBranches);
-      setBranchName(projectBranches.find((item) => item.current)?.name || branch.name);
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBranchesLoading(false);
-    }
+    applySelectedBranchState(branch);
   }
 
   async function createBranch() {
@@ -513,7 +509,7 @@ export function App() {
         throw new Error("Electron preload is unavailable. Restart the desktop app to use agents.");
       }
 
-      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort, permissionMode, runMode, branch: branchName });
+      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort, permissionMode, runMode, branch: branchRef, branchMode });
     } catch (error) {
       setMessages((current) => [
         ...current,
@@ -577,6 +573,8 @@ export function App() {
                 activeProvider={activeProvider}
                 branchMenuOpen={branchMenuOpen}
                 branchName={branchName}
+                branchRef={branchRef}
+                branchMode={branchMode}
                 branches={branches}
                 branchesLoading={branchesLoading}
                 claudeFast={claudeFast}
@@ -669,6 +667,8 @@ export function App() {
                   activeProvider={activeProvider}
                   branchMenuOpen={branchMenuOpen}
                   branchName={branchName}
+                  branchRef={branchRef}
+                  branchMode={branchMode}
                   branches={branches}
                   branchesLoading={branchesLoading}
                   claudeFast={claudeFast}
@@ -761,6 +761,8 @@ export function App() {
                   activeProvider={activeProvider}
                   branchMenuOpen={branchMenuOpen}
                   branchName={branchName}
+                  branchRef={branchRef}
+                  branchMode={branchMode}
                   branches={branches}
                   branchesLoading={branchesLoading}
                   claudeFast={claudeFast}
@@ -1166,6 +1168,8 @@ function Composer({
   activeProvider,
   branchMenuOpen,
   branchName,
+  branchRef,
+  branchMode,
   branches,
   branchesLoading,
   claudeFast,
@@ -1209,6 +1213,8 @@ function Composer({
   activeProvider: { name: string; subtitle: string; model: string };
   branchMenuOpen: boolean;
   branchName: string;
+  branchRef: string;
+  branchMode: BranchSelectionMode;
   branches: BranchInfo[];
   branchesLoading: boolean;
   claudeFast: boolean;
@@ -1315,9 +1321,9 @@ function Composer({
               {runModeOption.value === "local" ? "本地模式" : runModeOption.label}
               <ChevronDown size={13} />
             </button>
-            <button className={`context-pill ${branchMenuOpen ? "open" : ""}`} type="button" onClick={() => setBranchMenuOpen(!branchMenuOpen)}>
+            <button className={`context-pill branch-pill ${branchMenuOpen ? "open" : ""} ${branchMode === "working" ? "branch-pill-working" : ""}`} type="button" onClick={() => setBranchMenuOpen(!branchMenuOpen)}>
               <GitBranch size={16} />
-              {branchName}
+              <span>{branchMode === "working" ? `${branchName}（当前分支）` : branchName}</span>
               <ChevronDown size={13} />
             </button>
           </div>
@@ -1332,7 +1338,7 @@ function Composer({
               }}
             />
           ) : null}
-          {branchMenuOpen ? <BranchMenu branches={branches} currentBranch={branchName} loading={branchesLoading} onCreateBranch={onCreateBranch} onSelectBranch={onSelectBranch} /> : null}
+          {branchMenuOpen ? <BranchMenu branches={branches} selectedBranchRef={branchRef} selectedBranchMode={branchMode} loading={branchesLoading} onSelectBranch={onSelectBranch} /> : null}
         </>
       ) : null}
       {providerMenuOpen ? (
@@ -1448,19 +1454,22 @@ function ModeMenu({
 
 function BranchMenu({
   branches,
-  currentBranch,
   loading,
-  onCreateBranch,
+  selectedBranchRef,
+  selectedBranchMode,
   onSelectBranch
 }: {
   branches: BranchInfo[];
-  currentBranch: string;
   loading: boolean;
-  onCreateBranch: () => void;
+  selectedBranchRef: string;
+  selectedBranchMode: BranchSelectionMode;
   onSelectBranch: (branch: BranchInfo) => void;
 }) {
   const [query, setQuery] = useState("");
-  const filteredBranches = branches.filter((branch) => branch.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6);
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchingBranches = branches.filter((branch) => branchMatchesQuery(branch, normalizedQuery));
+  const workingBranches = matchingBranches.filter((branch) => branch.mode === "working").slice(0, 1);
+  const cleanBranches = matchingBranches.filter((branch) => (branch.mode || "clean") === "clean").slice(0, normalizedQuery ? 24 : 7);
 
   return (
     <div className="floating-menu branch-menu">
@@ -1468,23 +1477,53 @@ function BranchMenu({
         <Search size={15} />
         <input placeholder="搜索分支" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
-      <p>分支</p>
-      <div className="branch-options">
-        {loading ? <span className="menu-empty">正在读取分支...</span> : null}
-        {!loading && filteredBranches.length === 0 ? <span className="menu-empty">未找到分支</span> : null}
-        {filteredBranches.map((branch) => (
-          <button key={branch.name} title={branch.name} type="button" onClick={() => onSelectBranch(branch)}>
-            <GitBranch size={16} />
-            <span>{branch.name}</span>
-            {branch.current || branch.name === currentBranch ? <Check size={16} /> : null}
-          </button>
-        ))}
-      </div>
-      <div className="menu-divider" />
-      <button className="menu-bottom" type="button" onClick={onCreateBranch}>
-        <Plus size={17} />
-        创建并检出新分支...
-      </button>
+      {loading ? <span className="menu-empty">正在读取分支...</span> : null}
+      {!loading && workingBranches.length > 0 ? (
+        <>
+          <p>本地文件状态</p>
+          <div className="branch-options">
+            {workingBranches.map((branch) => {
+              const selected = selectedBranchMode === "working" && (branch.ref || branch.name) === selectedBranchRef;
+              return (
+                <button className={`branch-option branch-option-working ${selected ? "active" : ""}`} key={`working:${branch.ref || branch.name}`} title={branch.ref || branch.name} type="button" onClick={() => onSelectBranch(branch)}>
+                  <GitBranch size={16} />
+                  <span className="menu-copy">
+                    <strong>{branch.name}</strong>
+                    <small>含本地代码更改</small>
+                  </span>
+                  {selected ? <Check size={16} /> : null}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
+      {!loading ? (
+        <>
+          <p>分支</p>
+          <div className="branch-options">
+            {cleanBranches.length === 0 ? <span className="menu-empty">未找到分支</span> : null}
+            {cleanBranches.map((branch) => {
+              const ref = branch.ref || branch.name;
+              const selected = selectedBranchMode === "clean" && ref === selectedBranchRef;
+              return (
+                <button className={`branch-option ${selected ? "active" : ""}`} key={`clean:${ref}`} title={ref} type="button" onClick={() => onSelectBranch(branch)}>
+                  <GitBranch size={16} />
+                  {branch.remote ? (
+                    <span className="menu-copy">
+                      <strong>{branch.name}</strong>
+                      <small>origin</small>
+                    </span>
+                  ) : (
+                    <span>{branch.name}</span>
+                  )}
+                  {selected ? <Check size={16} /> : null}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -1651,6 +1690,8 @@ function ChatDetailView({
   activeProvider,
   branchMenuOpen,
   branchName,
+  branchRef,
+  branchMode,
   branches,
   branchesLoading,
   claudeFast,
@@ -1699,6 +1740,8 @@ function ChatDetailView({
   activeProvider: { name: string; subtitle: string; model: string };
   branchMenuOpen: boolean;
   branchName: string;
+  branchRef: string;
+  branchMode: BranchSelectionMode;
   branches: BranchInfo[];
   branchesLoading: boolean;
   claudeFast: boolean;
@@ -1825,6 +1868,8 @@ function ChatDetailView({
           activeProvider={activeProvider}
           branchMenuOpen={branchMenuOpen}
           branchName={branchName}
+          branchRef={branchRef}
+          branchMode={branchMode}
           branches={branches}
           branchesLoading={branchesLoading}
           claudeFast={claudeFast}
@@ -2031,6 +2076,16 @@ function SessionSidePanel({ transcript }: { transcript: SessionTranscript | null
 function requestModel(provider: ProviderId, codexModel: CodexModelId, claudeModel: ClaudeModelId): string | undefined {
   if (provider === "codex") return codexModel;
   return claudeModel === "default" ? undefined : claudeModel;
+}
+
+function preferredBranch(branches: BranchInfo[]): BranchInfo | null {
+  return branches.find((branch) => branch.current && (branch.mode || "clean") === "clean") ?? branches.find((branch) => (branch.mode || "clean") === "clean") ?? branches[0] ?? null;
+}
+
+function branchMatchesQuery(branch: BranchInfo, query: string): boolean {
+  if (!query) return true;
+  const ref = branch.ref || branch.name;
+  return [branch.name, ref, branch.remote ? `origin/${branch.name}` : ""].some((value) => value.toLowerCase().includes(query));
 }
 
 function codexModelLabel(model: CodexModelId): string {

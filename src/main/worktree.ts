@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { access, mkdir } from "node:fs/promises";
+import { access, cp, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -37,6 +37,9 @@ export async function resolveAgentWorkdir(request: ChatRequest): Promise<ChatReq
 
   const branch = sanitizeBranch(request.branch || "HEAD");
   const worktreeCwd = await createProviderWorktree(request.provider, sourceCwd, branch);
+  if (request.branchMode === "working") {
+    await applyWorkingTreePatch(sourceCwd, worktreeCwd);
+  }
   return { ...request, cwd: worktreeCwd };
 }
 
@@ -83,6 +86,65 @@ async function createDetachedWorktree(sourceCwd: string, targetPath: string, bra
   await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd: sourceCwd, timeout: 5000 });
   await mkdir(dirname(targetPath), { recursive: true });
   await execFileAsync("git", ["worktree", "add", "--detach", targetPath, branch], { cwd: sourceCwd, timeout: 30000 });
+}
+
+async function applyWorkingTreePatch(sourceCwd: string, worktreeCwd: string): Promise<void> {
+  const { stdout } = await execFileAsync("git", ["diff", "--binary", "HEAD"], {
+    cwd: sourceCwd,
+    timeout: 10000,
+    maxBuffer: 50 * 1024 * 1024,
+    encoding: "buffer"
+  });
+  const patch = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout));
+  if (patch.toString("utf8").trim().length > 0) {
+    await applyGitPatch(worktreeCwd, patch);
+  }
+  await copyUntrackedFiles(sourceCwd, worktreeCwd);
+}
+
+function applyGitPatch(cwd: string, patch: Buffer): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", ["apply", "--binary", "--whitespace=nowarn"], { cwd, stdio: ["pipe", "ignore", "pipe"] });
+    let stderr = "";
+
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+
+      reject(new Error(stderr.trim() || `git apply exited with code ${code}`));
+    });
+    child.stdin.end(patch);
+  });
+}
+
+async function copyUntrackedFiles(sourceCwd: string, worktreeCwd: string): Promise<void> {
+  const { stdout } = await execFileAsync("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+    cwd: sourceCwd,
+    timeout: 10000,
+    maxBuffer: 20 * 1024 * 1024,
+    encoding: "buffer"
+  });
+  const output = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout));
+  const files = output
+    .toString("utf8")
+    .split("\0")
+    .filter((path) => path && !path.startsWith("/") && !path.split(/[\\/]/).includes(".."));
+
+  await Promise.all(
+    files.map(async (file) => {
+      const sourcePath = join(sourceCwd, file);
+      const targetPath = join(worktreeCwd, file);
+      await mkdir(dirname(targetPath), { recursive: true });
+      await cp(sourcePath, targetPath, { recursive: true, force: false });
+    })
+  );
 }
 
 async function pathExists(path: string): Promise<boolean> {
