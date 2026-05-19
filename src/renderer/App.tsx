@@ -1,4 +1,4 @@
-import { memo, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDown,
@@ -15,6 +15,7 @@ import {
   Command,
   CornerUpRight,
   Edit3,
+  FileText,
   Folder,
   FolderPlus,
   Gauge,
@@ -36,9 +37,10 @@ import {
   Smartphone,
   TerminalSquare,
   Trash2,
+  X,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -98,6 +100,47 @@ function readStoredSidebarWidth(): number {
 function readStoredSidebarCollapsed(): boolean {
   if (typeof window === "undefined") return false;
   return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+}
+
+function attachmentKey(attachment: ChatAttachment): string {
+  return attachment.path || `${attachment.name}:${attachment.size ?? 0}`;
+}
+
+function isImageType(mediaType?: string): boolean {
+  return Boolean(mediaType?.startsWith("image/"));
+}
+
+function fallbackClipboardFileName(mediaType?: string): string {
+  if (mediaType === "image/png") return "pasted-image.png";
+  if (mediaType === "image/jpeg") return "pasted-image.jpg";
+  if (mediaType === "image/gif") return "pasted-image.gif";
+  if (mediaType === "image/webp") return "pasted-image.webp";
+  return "pasted-file.bin";
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read clipboard file"));
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      resolve(result.includes(",") ? result.slice(result.indexOf(",") + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatUserMessageContent(text: string, attachments: ChatAttachment[]): string {
+  if (attachments.length === 0) return text;
+  const attachmentText = attachments.map((attachment) => `- ${attachment.name}`).join("\n");
+  return [text, `附件:\n${attachmentText}`].filter(Boolean).join("\n\n");
+}
+
+function formatAttachmentSize(size?: number): string {
+  if (!size) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${Math.round(size / 102.4) / 10} KB`;
+  return `${Math.round(size / 1024 / 102.4) / 10} MB`;
 }
 
 const effortOptions: Array<{ value: "low" | "medium" | "high" | "max"; label: string }> = [
@@ -213,6 +256,7 @@ const shortcutDefinitions: ShortcutDefinition[] = [
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [liveActivity, setLiveActivity] = useState<LiveActivity | null>(null);
   const [isRunning, setIsRunning] = useState(false);
@@ -637,6 +681,7 @@ export function App() {
     setSelectedSession(session);
     setMessages([]);
     setLiveActivity(null);
+    setAttachments([]);
     setProvider(session.provider);
     if (session.cwd) setCwd(session.cwd);
     setDetailPanelOpen(false);
@@ -658,6 +703,7 @@ export function App() {
     setMessages([]);
     setLiveActivity(null);
     setPrompt("");
+    setAttachments([]);
     setSidebarMenuOpen(false);
     setSessionMenu(null);
     setProjectMenuOpen(false);
@@ -750,6 +796,58 @@ export function App() {
       setProviderMenuOpen(false);
       setPermissionMenuOpen(false);
     }
+  }
+
+  function addComposerAttachments(nextAttachments: ChatAttachment[]) {
+    if (nextAttachments.length === 0) return;
+
+    setAttachments((current) => {
+      const existingKeys = new Set(current.map(attachmentKey));
+      return [...current, ...nextAttachments.filter((attachment) => !existingKeys.has(attachmentKey(attachment)))];
+    });
+  }
+
+  async function attachFilesFromDialog() {
+    const selectedAttachments = await window.codingx?.selectAttachments?.();
+    addComposerAttachments(selectedAttachments ?? []);
+  }
+
+  function removeAttachment(attachmentId: string) {
+    setAttachments((current) => current.filter((attachment) => attachment.id !== attachmentId));
+  }
+
+  async function pasteAttachments(event: ReactClipboardEvent<HTMLTextAreaElement>) {
+    const clipboardFiles = Array.from(event.clipboardData.files ?? []);
+    if (clipboardFiles.length === 0) return;
+
+    event.preventDefault();
+    const directAttachments: ChatAttachment[] = [];
+    const payloads: ClipboardAttachmentPayload[] = [];
+
+    for (const file of clipboardFiles) {
+      const filePath = window.codingx?.pathForFile?.(file) || "";
+      if (filePath) {
+        directAttachments.push({
+          id: crypto.randomUUID(),
+          name: file.name || fallbackClipboardFileName(file.type),
+          path: filePath,
+          kind: isImageType(file.type) ? "image" : "file",
+          mediaType: file.type || undefined,
+          size: file.size,
+          source: "clipboard"
+        });
+        continue;
+      }
+
+      payloads.push({
+        name: file.name || fallbackClipboardFileName(file.type),
+        mediaType: file.type || undefined,
+        dataBase64: await fileToBase64(file)
+      });
+    }
+
+    const savedAttachments = payloads.length > 0 ? await window.codingx?.saveClipboardAttachments?.(payloads) : [];
+    addComposerAttachments([...directAttachments, ...(savedAttachments ?? [])]);
   }
 
   function applySelectedBranchState(branch: BranchInfo | null) {
@@ -892,11 +990,13 @@ export function App() {
   async function submit(event?: FormEvent) {
     event?.preventDefault();
     const text = prompt.trim();
-    if (!text || isRunning) return;
+    const submittedAttachments = attachments;
+    if ((!text && submittedAttachments.length === 0) || isRunning) return;
     const activeSessionAtSubmit = selectedSession;
     const activeSessionKeyAtSubmit = activeSessionAtSubmit ? sessionKey(activeSessionAtSubmit) : null;
 
     setPrompt("");
+    setAttachments([]);
     setIsRunning(true);
     isRunningRef.current = true;
     foregroundChunkSessionRef.current = activeSessionAtSubmit ? { id: activeSessionAtSubmit.id, provider: activeSessionAtSubmit.provider } : null;
@@ -918,7 +1018,7 @@ export function App() {
         id: `user-${Date.now()}`,
         provider,
         role: "user",
-        content: text,
+        content: formatUserMessageContent(text, submittedAttachments),
         timestamp: Date.now(),
         status: "complete"
       }
@@ -932,6 +1032,7 @@ export function App() {
       const result = await window.codingx.chat({
         provider,
         prompt: text,
+        attachments: submittedAttachments,
         cwd,
         model: requestModel(provider, codexModel, claudeModel),
         effort,
@@ -966,6 +1067,7 @@ export function App() {
           status: "error"
         }
       ]);
+      setAttachments(submittedAttachments);
     } finally {
       if (activeSessionAtSubmit) {
         runningSessionKeysRef.current.delete(activeSessionKeyAtSubmit!);
@@ -1089,6 +1191,7 @@ export function App() {
                 projectMenuOpen={projectMenuOpen}
                 projects={projectOptions}
                 prompt={prompt}
+                attachments={attachments}
                 provider={provider}
                 providerMenuOpen={providerMenuOpen}
                 setBranchMenuOpen={(open) => {
@@ -1144,6 +1247,9 @@ export function App() {
                 setPermissionMode={setPermissionMode}
                 setRunMode={setRunMode}
                 setPrompt={setPrompt}
+                onAttachFiles={attachFilesFromDialog}
+                onPasteAttachments={pasteAttachments}
+                onRemoveAttachment={removeAttachment}
                 submit={submit}
                 title={sessionTitle(selectedSession)}
                 detailPanelOpen={detailPanelOpen}
@@ -1185,6 +1291,7 @@ export function App() {
                   projectMenuOpen={projectMenuOpen}
                   projects={projectOptions}
                   prompt={prompt}
+                  attachments={attachments}
                   provider={provider}
                   providerMenuOpen={providerMenuOpen}
                   setBranchMenuOpen={(open) => {
@@ -1240,6 +1347,9 @@ export function App() {
                   setPermissionMode={setPermissionMode}
                   setRunMode={setRunMode}
                   setPrompt={setPrompt}
+                  onAttachFiles={attachFilesFromDialog}
+                  onPasteAttachments={pasteAttachments}
+                  onRemoveAttachment={removeAttachment}
                   submit={submit}
                 />
               </div>
@@ -1279,6 +1389,7 @@ export function App() {
                   projectMenuOpen={projectMenuOpen}
                   projects={projectOptions}
                   prompt={prompt}
+                  attachments={attachments}
                   provider={provider}
                   providerMenuOpen={providerMenuOpen}
                   setBranchMenuOpen={(open) => {
@@ -1334,6 +1445,9 @@ export function App() {
                   setPermissionMode={setPermissionMode}
                   setRunMode={setRunMode}
                   setPrompt={setPrompt}
+                  onAttachFiles={attachFilesFromDialog}
+                  onPasteAttachments={pasteAttachments}
+                  onRemoveAttachment={removeAttachment}
                   submit={submit}
                 />
               </div>
@@ -1961,6 +2075,7 @@ function Composer({
   projectMenuOpen,
   projects,
   prompt,
+  attachments,
   provider,
   providerMenuOpen,
   setBranchMenuOpen,
@@ -1976,6 +2091,9 @@ function Composer({
   setProviderMenuOpen,
   setRunMode,
   setPrompt,
+  onAttachFiles,
+  onPasteAttachments,
+  onRemoveAttachment,
   submit,
   compact = false
 }: {
@@ -2006,6 +2124,7 @@ function Composer({
   projectMenuOpen: boolean;
   projects: ProjectInfo[];
   prompt: string;
+  attachments: ChatAttachment[];
   provider: ProviderId;
   providerMenuOpen: boolean;
   setBranchMenuOpen: (open: boolean) => void;
@@ -2021,6 +2140,9 @@ function Composer({
   setProviderMenuOpen: (open: boolean) => void;
   setRunMode: (mode: AgentRunMode) => void;
   setPrompt: (prompt: string) => void;
+  onAttachFiles: () => void;
+  onPasteAttachments: (event: ReactClipboardEvent<HTMLTextAreaElement>) => void;
+  onRemoveAttachment: (attachmentId: string) => void;
   submit: (event?: FormEvent) => void;
   compact?: boolean;
 }) {
@@ -2036,11 +2158,13 @@ function Composer({
 
   return (
     <form className={`codex-composer ${compact ? "compact-composer" : ""}`} onSubmit={submit}>
+      {attachments.length > 0 ? <AttachmentTray attachments={attachments} onRemove={onRemoveAttachment} /> : null}
       <textarea
         aria-label="Message prompt"
         placeholder={compact ? "要求后续变更" : "可向 Codex 询问任何事。输入 @ 使用插件或提及文件"}
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}
+        onPaste={(event) => void onPasteAttachments(event)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
@@ -2051,7 +2175,7 @@ function Composer({
 
       <div className="composer-controls">
         <div className="composer-left-controls">
-          <button className="plain-plus" aria-label="Attach" type="button">
+          <button className="plain-plus" aria-label="添加照片和文件" type="button" onClick={onAttachFiles}>
             <Plus size={21} />
           </button>
           <button className={`permission-chip permission-${permissionMode} ${permissionMenuOpen ? "open" : ""}`} type="button" onClick={() => setPermissionMenuOpen(!permissionMenuOpen)}>
@@ -2071,7 +2195,7 @@ function Composer({
           <button className="round-action ghost" aria-label="Voice" type="button">
             <Mic size={17} />
           </button>
-          <button className="round-action send" aria-label="Send Message" disabled={!prompt.trim() || isRunning} type="submit">
+          <button className="round-action send" aria-label="Send Message" disabled={(!prompt.trim() && attachments.length === 0) || isRunning} type="submit">
             {isRunning ? <span className="spinner" /> : <ArrowUp size={19} />}
           </button>
         </div>
@@ -2138,6 +2262,31 @@ function Composer({
         />
       ) : null}
     </form>
+  );
+}
+
+function AttachmentTray({ attachments, onRemove }: { attachments: ChatAttachment[]; onRemove: (attachmentId: string) => void }) {
+  return (
+    <div className="attachment-tray">
+      {attachments.map((attachment) => (
+        <div className={`attachment-chip attachment-${attachment.kind}`} key={attachment.id} title={attachment.path}>
+          {attachment.kind === "image" ? (
+            <img src={`file://${attachment.path}`} alt="" onError={(event) => event.currentTarget.classList.add("hidden-preview")} />
+          ) : (
+            <span className="attachment-file-icon">
+              <FileText size={20} />
+            </span>
+          )}
+          <span className="attachment-meta">
+            <span>{attachment.name}</span>
+            <small>{attachment.kind === "image" ? "图片" : attachment.mediaType || formatAttachmentSize(attachment.size) || "文件"}</small>
+          </span>
+          <button aria-label={`移除 ${attachment.name}`} type="button" onClick={() => onRemove(attachment.id)}>
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -2483,6 +2632,7 @@ function ChatDetailView({
   projectMenuOpen,
   projects,
   prompt,
+  attachments,
   provider,
   providerMenuOpen,
   setBranchMenuOpen,
@@ -2498,6 +2648,9 @@ function ChatDetailView({
   setProviderMenuOpen,
   setRunMode,
   setPrompt,
+  onAttachFiles,
+  onPasteAttachments,
+  onRemoveAttachment,
   submit,
   title,
   detailPanelOpen,
@@ -2535,6 +2688,7 @@ function ChatDetailView({
   projectMenuOpen: boolean;
   projects: ProjectInfo[];
   prompt: string;
+  attachments: ChatAttachment[];
   provider: ProviderId;
   providerMenuOpen: boolean;
   setBranchMenuOpen: (open: boolean) => void;
@@ -2550,6 +2704,9 @@ function ChatDetailView({
   setProviderMenuOpen: (open: boolean) => void;
   setRunMode: (mode: AgentRunMode) => void;
   setPrompt: (prompt: string) => void;
+  onAttachFiles: () => void;
+  onPasteAttachments: (event: ReactClipboardEvent<HTMLTextAreaElement>) => void;
+  onRemoveAttachment: (attachmentId: string) => void;
   submit: (event?: FormEvent) => void;
   title: string;
   detailPanelOpen: boolean;
@@ -2672,6 +2829,7 @@ function ChatDetailView({
           projectMenuOpen={projectMenuOpen}
           projects={projects}
           prompt={prompt}
+          attachments={attachments}
           provider={provider}
           providerMenuOpen={providerMenuOpen}
           setBranchMenuOpen={setBranchMenuOpen}
@@ -2687,6 +2845,9 @@ function ChatDetailView({
           setProviderMenuOpen={setProviderMenuOpen}
           setRunMode={setRunMode}
           setPrompt={setPrompt}
+          onAttachFiles={onAttachFiles}
+          onPasteAttachments={onPasteAttachments}
+          onRemoveAttachment={onRemoveAttachment}
           submit={submit}
           compact
         />

@@ -17,9 +17,30 @@ export type AgentMessage = {
   status?: "streaming" | "complete" | "error";
 };
 
+export type ChatAttachmentKind = "image" | "file";
+
+export type ChatAttachmentSource = "dialog" | "clipboard";
+
+export type ChatAttachment = {
+  id: string;
+  name: string;
+  path: string;
+  kind: ChatAttachmentKind;
+  mediaType?: string;
+  size?: number;
+  source?: ChatAttachmentSource;
+};
+
+export type ClipboardAttachmentPayload = {
+  name: string;
+  mediaType?: string;
+  dataBase64: string;
+};
+
 export type ChatRequest = {
   provider: ProviderId;
   prompt: string;
+  attachments?: ChatAttachment[];
   cwd?: string;
   model?: string;
   effort?: "low" | "medium" | "high" | "max";

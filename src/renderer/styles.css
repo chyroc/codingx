@@ -674,6 +674,88 @@ button {
   color: #c3c6c9;
 }
 
+.attachment-tray {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 10px 12px 0;
+  scrollbar-width: none;
+}
+
+.attachment-tray::-webkit-scrollbar {
+  display: none;
+}
+
+.attachment-chip {
+  position: relative;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 96px);
+  align-items: center;
+  width: 164px;
+  height: 62px;
+  flex: 0 0 auto;
+  gap: 9px;
+  padding: 5px 9px 5px 5px;
+  border: 1px solid #e3e5e7;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.attachment-chip img,
+.attachment-file-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 9px;
+  background: #f2f3f4;
+  color: #2687d7;
+  object-fit: cover;
+}
+
+.attachment-chip img.hidden-preview {
+  display: none;
+}
+
+.attachment-meta {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  color: #23272b;
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.2;
+}
+
+.attachment-meta span,
+.attachment-meta small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-meta small {
+  color: #8a8f94;
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.attachment-chip button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1px solid #d9dcdf;
+  border-radius: 999px;
+  background: #191b1d;
+  color: #fff;
+}
+
 .composer-controls,
 .composer-left-controls,
 .composer-right-controls,

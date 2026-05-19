@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AgentPermissionMode, ChatRequest, ChatResult } from "../../shared/agent.js";
+import { promptWithAttachmentContext, supportedImageMediaType } from "./attachments.js";
 import type { AgentAdapter, ChunkEmitter, JsonRpcMessage } from "./types.js";
 
 type PendingRequest = {
@@ -22,11 +23,15 @@ type CodexSandboxPolicy =
       excludeSlashTmp: boolean;
     }
   | { type: "dangerFullAccess" };
+type CodexTurnInput = Array<
+  | { type: "text"; text: string; text_elements: [] }
+  | { type: "local_image"; path: string }
+>;
 
-function codexPermissionParams(permissionMode: AgentPermissionMode | undefined, cwd: string) {
+function codexPermissionParams(permissionMode: AgentPermissionMode | undefined, cwd: string, writableRoots: string[] = []) {
   const workspaceWrite: CodexSandboxPolicy = {
     type: "workspaceWrite",
-    writableRoots: [cwd],
+    writableRoots: uniquePaths([cwd, ...writableRoots]),
     networkAccess: true,
     excludeTmpdirEnvVar: false,
     excludeSlashTmp: false
@@ -120,7 +125,7 @@ class CodexAppServerClient {
 
   async startThread(request: ChatRequest): Promise<string> {
     const cwd = request.cwd || process.cwd();
-    const permissions = codexPermissionParams(request.permissionMode, cwd);
+    const permissions = codexPermissionParams(request.permissionMode, cwd, attachmentRootDirs(request));
     const response = await this.request("thread/start", {
       model: request.model || undefined,
       cwd,
@@ -136,10 +141,10 @@ class CodexAppServerClient {
 
   async startTurn(threadId: string, request: ChatRequest): Promise<void> {
     const cwd = request.cwd || process.cwd();
-    const permissions = codexPermissionParams(request.permissionMode, cwd);
+    const permissions = codexPermissionParams(request.permissionMode, cwd, attachmentRootDirs(request));
     await this.request("turn/start", {
       threadId,
-      input: [{ type: "text", text: request.prompt, text_elements: [] }],
+      input: codexTurnInput(request),
       cwd,
       approvalPolicy: permissions.approvalPolicy,
       sandboxPolicy: permissions.sandboxPolicy,
@@ -321,6 +326,27 @@ export class CodexAgentAdapter implements AgentAdapter {
       throw error;
     }
   }
+}
+
+function attachmentRootDirs(request: ChatRequest): string[] {
+  return uniquePaths((request.attachments ?? []).map((attachment) => dirname(attachment.path)));
+}
+
+function uniquePaths(paths: string[]): string[] {
+  return Array.from(new Set(paths.filter(Boolean)));
+}
+
+function codexTurnInput(request: ChatRequest): CodexTurnInput {
+  const attachments = request.attachments ?? [];
+  const input: CodexTurnInput = [{ type: "text", text: promptWithAttachmentContext(request.prompt, attachments), text_elements: [] }];
+
+  for (const attachment of attachments) {
+    if (supportedImageMediaType(attachment)) {
+      input.push({ type: "local_image", path: attachment.path });
+    }
+  }
+
+  return input;
 }
 
 function stableEnvSignature(env: Record<string, string> = {}): string {

@@ -1,10 +1,11 @@
-import { access } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "../shared/agent.js";
+import type { AgentSettings, BranchInfo, ChatAttachment, ChatAttachmentSource, ChatChunk, ChatRequest, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
 import { findLocalSessionFile, loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
@@ -142,6 +143,30 @@ function registerIpcHandlers(): void {
     return listGitBranches(cwd);
   });
 
+  ipcMain.handle("attachments:select", async (): Promise<ChatAttachment[]> => {
+    const window = mainWindow;
+    const result = window
+      ? await dialog.showOpenDialog(window, { properties: ["openFile", "multiSelections"] })
+      : await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"] });
+
+    if (result.canceled) return [];
+    return Promise.all(result.filePaths.map((filePath) => attachmentFromPath(filePath, "dialog")));
+  });
+
+  ipcMain.handle("attachments:save-clipboard", async (_event, payloads: ClipboardAttachmentPayload[]): Promise<ChatAttachment[]> => {
+    const tempDir = join(app.getPath("temp"), "codingx-attachments");
+    await mkdir(tempDir, { recursive: true });
+
+    return Promise.all(
+      payloads.map(async (payload) => {
+        const fileName = sanitizeAttachmentName(payload.name || defaultAttachmentName(payload.mediaType));
+        const filePath = join(tempDir, `${Date.now()}-${randomUUID()}-${fileName}`);
+        await writeFile(filePath, Buffer.from(payload.dataBase64, "base64"));
+        return attachmentFromPath(filePath, "clipboard", payload.mediaType);
+      })
+    );
+  });
+
   ipcMain.handle("settings:get", async (): Promise<AgentSettings> => {
     return readAgentSettings();
   });
@@ -149,6 +174,60 @@ function registerIpcHandlers(): void {
   ipcMain.handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
     return writeAgentSettings(settings);
   });
+}
+
+async function attachmentFromPath(filePath: string, source: ChatAttachmentSource, mediaTypeOverride?: string): Promise<ChatAttachment> {
+  const fileStat = await stat(filePath);
+  const mediaType = mediaTypeOverride || mediaTypeForPath(filePath);
+  return {
+    id: randomUUID(),
+    name: basename(filePath),
+    path: filePath,
+    kind: isImageMediaType(mediaType) ? "image" : "file",
+    mediaType,
+    size: fileStat.size,
+    source
+  };
+}
+
+function sanitizeAttachmentName(name: string): string {
+  const trimmed = name.trim().replace(/[\\/:*?"<>|]/g, "-");
+  return trimmed || "attachment.bin";
+}
+
+function defaultAttachmentName(mediaType?: string): string {
+  if (mediaType === "image/png") return "pasted-image.png";
+  if (mediaType === "image/jpeg") return "pasted-image.jpg";
+  if (mediaType === "image/gif") return "pasted-image.gif";
+  if (mediaType === "image/webp") return "pasted-image.webp";
+  return "pasted-file.bin";
+}
+
+function isImageMediaType(mediaType?: string): boolean {
+  return Boolean(mediaType?.startsWith("image/"));
+}
+
+function mediaTypeForPath(filePath: string): string | undefined {
+  switch (extname(filePath).toLowerCase()) {
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".gif":
+      return "image/gif";
+    case ".webp":
+      return "image/webp";
+    case ".svg":
+      return "image/svg+xml";
+    case ".pdf":
+      return "application/pdf";
+    case ".txt":
+    case ".md":
+      return "text/plain";
+    default:
+      return undefined;
+  }
 }
 
 async function hasNodePackage(packageName: string): Promise<boolean> {

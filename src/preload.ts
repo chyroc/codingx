@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer } from "electron";
-import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, ChatResult, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent.js";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { AgentSettings, BranchInfo, ChatAttachment, ChatChunk, ChatRequest, ChatResult, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent.js";
 
 contextBridge.exposeInMainWorld("codingx", {
   chat: (request: ChatRequest): Promise<ChatResult> => ipcRenderer.invoke("agent:chat", request),
@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld("codingx", {
   listBranches: (cwd: string): Promise<BranchInfo[]> => ipcRenderer.invoke("branches:list", cwd),
   checkoutBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => ipcRenderer.invoke("branches:checkout", cwd, branch),
   createBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => ipcRenderer.invoke("branches:create", cwd, branch),
+  selectAttachments: (): Promise<ChatAttachment[]> => ipcRenderer.invoke("attachments:select"),
+  saveClipboardAttachments: (payloads: ClipboardAttachmentPayload[]): Promise<ChatAttachment[]> => ipcRenderer.invoke("attachments:save-clipboard", payloads),
+  pathForFile: (file: File): string => webUtils.getPathForFile(file),
   getSettings: (): Promise<AgentSettings> => ipcRenderer.invoke("settings:get"),
   updateSettings: (settings: AgentSettings): Promise<AgentSettings> => ipcRenderer.invoke("settings:update", settings),
   scanLocalSessions: (options?: { limit?: number }): Promise<LocalSession[]> => ipcRenderer.invoke("sessions:scan-local", options),

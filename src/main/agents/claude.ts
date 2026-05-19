@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentPermissionMode, ChatRequest, ChatResult } from "../../shared/agent.js";
+import { promptWithAttachmentContext, supportedImageMediaType } from "./attachments.js";
 import type { AgentAdapter, ChunkEmitter } from "./types.js";
 
 function claudePermissionOptions(permissionMode: AgentPermissionMode | undefined) {
@@ -55,7 +58,7 @@ export class ClaudeAgentAdapter implements AgentAdapter {
 
     try {
       for await (const message of query({
-        prompt: request.prompt,
+        prompt: await claudePrompt(request),
         options: {
           cwd: request.cwd || process.cwd(),
           model: request.model || undefined,
@@ -91,4 +94,37 @@ export class ClaudeAgentAdapter implements AgentAdapter {
       throw error;
     }
   }
+}
+
+async function claudePrompt(request: ChatRequest): Promise<string | AsyncIterable<SDKUserMessage>> {
+  const attachments = request.attachments ?? [];
+  if (attachments.length === 0) return request.prompt;
+
+  const content: Array<Record<string, unknown>> = [{ type: "text", text: promptWithAttachmentContext(request.prompt, attachments) }];
+  for (const attachment of attachments) {
+    const mediaType = supportedImageMediaType(attachment);
+    if (!mediaType) continue;
+    const data = await readFile(attachment.path, "base64");
+    content.push({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: mediaType,
+        data
+      }
+    });
+  }
+
+  async function* stream(): AsyncIterable<SDKUserMessage> {
+    yield {
+      type: "user",
+      message: {
+        role: "user",
+        content
+      },
+      parent_tool_use_id: null
+    } as unknown as SDKUserMessage;
+  }
+
+  return stream();
 }

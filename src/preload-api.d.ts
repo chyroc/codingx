@@ -1,4 +1,4 @@
-import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, ChatResult, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent";
+import type { AgentSettings, BranchInfo, ChatAttachment, ChatChunk, ChatRequest, ChatResult, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent";
 
 declare global {
   interface Window {
@@ -10,6 +10,9 @@ declare global {
       listBranches?(cwd: string): Promise<BranchInfo[]>;
       checkoutBranch?(cwd: string, branch: string): Promise<BranchInfo[]>;
       createBranch?(cwd: string, branch: string): Promise<BranchInfo[]>;
+      selectAttachments?(): Promise<ChatAttachment[]>;
+      saveClipboardAttachments?(payloads: ClipboardAttachmentPayload[]): Promise<ChatAttachment[]>;
+      pathForFile?(file: File): string;
       getSettings?(): Promise<AgentSettings>;
       updateSettings?(settings: AgentSettings): Promise<AgentSettings>;
       scanLocalSessions?(options?: { limit?: number }): Promise<LocalSession[]>;
