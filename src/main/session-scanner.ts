@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { LocalSession, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
@@ -81,8 +81,7 @@ function scanCodexSessions(limit: number): LocalSession[] {
 }
 
 function parseCodexSession(filePath: string): LocalSession | null {
-  const content = readFileSync(filePath, "utf-8");
-  const lines = content.split("\n").filter(Boolean);
+  const lines = readInitialJsonlLines(filePath, 30, 256 * 1024);
   if (lines.length === 0) return null;
 
   let id = "";
@@ -350,8 +349,7 @@ function scanClaudeSessions(limit: number): LocalSession[] {
 }
 
 function parseClaudeSession(filePath: string): LocalSession | null {
-  const content = readFileSync(filePath, "utf-8");
-  const lines = content.split("\n").filter(Boolean);
+  const lines = readInitialJsonlLines(filePath, 80, 512 * 1024);
   if (lines.length === 0) return null;
 
   let sessionId = "";
@@ -547,6 +545,23 @@ function dedupeSessions(sessions: LocalSession[]): LocalSession[] {
   }
 
   return [...byId.values()];
+}
+
+function readInitialJsonlLines(filePath: string, maxLines: number, maxBytes: number): string[] {
+  const fd = openSync(filePath, "r");
+
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const bytesRead = readSync(fd, buffer, 0, maxBytes, 0);
+    return buffer
+      .subarray(0, bytesRead)
+      .toString("utf-8")
+      .split("\n")
+      .slice(0, maxLines)
+      .filter(Boolean);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function findLatestSessionFile(

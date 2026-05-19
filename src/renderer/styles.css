@@ -81,6 +81,10 @@ button {
   user-select: none;
 }
 
+.codex-shell.sidebar-collapsed {
+  background: #ffffff;
+}
+
 .codex-sidebar {
   position: relative;
   display: flex;
@@ -141,6 +145,61 @@ button {
   height: 28px;
   padding: 0 8px 0 96px;
   color: #8b9095;
+}
+
+.window-control-button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #7f858b;
+  -webkit-app-region: no-drag;
+}
+
+.window-control-button:hover {
+  background: rgba(0, 0, 0, 0.055);
+  color: #26292c;
+}
+
+.collapsed-sidebar-controls {
+  position: fixed;
+  top: 16px;
+  left: 104px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 32px;
+  padding: 2px 4px;
+  color: #8b9095;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+
+.collapsed-sidebar-controls button {
+  -webkit-app-region: no-drag;
+}
+
+.history-control {
+  display: grid;
+  width: 19px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #7f858b;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.history-control.muted,
+.history-control:disabled {
+  color: #c3c7cb;
 }
 
 .history-arrows {
@@ -489,6 +548,16 @@ button {
   border-top-left-radius: 18px;
   background: #ffffff;
   box-shadow: -1px 0 0 rgba(0, 0, 0, 0.08);
+}
+
+.sidebar-collapsed .workspace {
+  border-top-left-radius: 0;
+  box-shadow: none;
+}
+
+.sidebar-collapsed .empty-center,
+.sidebar-collapsed .conversation-layout {
+  width: min(865px, calc(100vw - 80px));
 }
 
 .topbar {

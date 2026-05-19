@@ -79,6 +79,7 @@ type SessionMenuAnchor = {
 };
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "codingx:sidebar-width";
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "codingx:sidebar-collapsed";
 const SIDEBAR_DEFAULT_WIDTH = 348;
 const SIDEBAR_MIN_WIDTH = 260;
 const SIDEBAR_MAX_WIDTH = 520;
@@ -92,6 +93,11 @@ function readStoredSidebarWidth(): number {
 
   const storedWidth = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
   return Number.isFinite(storedWidth) ? clampSidebarWidth(storedWidth) : SIDEBAR_DEFAULT_WIDTH;
+}
+
+function readStoredSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
 }
 
 const effortOptions: Array<{ value: "low" | "medium" | "high" | "max"; label: string }> = [
@@ -227,6 +233,7 @@ export function App() {
   const [sessionMenu, setSessionMenu] = useState<SessionMenuAnchor | null>(null);
   const [renameSessionTarget, setRenameSessionTarget] = useState<LocalSession | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readStoredSidebarCollapsed);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionKey>("general");
@@ -260,6 +267,10 @@ export function App() {
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
   }, [sidebarWidth]);
+
+  useEffect(() => {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     let active = true;
@@ -566,7 +577,8 @@ export function App() {
         openSettings("personalization");
         return true;
       case "toggle-sidebar":
-        setSidebarWidth((width) => (width <= SIDEBAR_MIN_WIDTH + 4 ? SIDEBAR_DEFAULT_WIDTH : SIDEBAR_MIN_WIDTH));
+        setSidebarCollapsed((collapsed) => !collapsed);
+        closeFloatingMenus();
         return true;
       case "toggle-side-panel":
       case "toggle-browser-panel":
@@ -991,40 +1003,61 @@ export function App() {
   }
 
   return (
-    <main className={`codex-shell ${sidebarResizing ? "resizing-sidebar" : ""}`}>
-      <Sidebar
-        activeSessionKey={selectedSession ? sessionKey(selectedSession) : null}
-        sessions={sessions}
-        sessionsLoading={sessionsLoading}
-        sidebarResizing={sidebarResizing}
-        sidebarMenuOpen={sidebarMenuOpen}
-        sidebarWidth={sidebarWidth}
-        onConversationSelect={selectSession}
-        onSessionMenuOpen={openSessionMenu}
-        onSessionPatch={(session, patch) => void updateLocalSessionState(session, patch)}
-        onNewChat={startNewChat}
-        onOpenSettings={openSettings}
-        onSidebarResizeStart={startSidebarResize}
-        onSidebarMenuOpen={() => {
-          setSidebarMenuOpen(!sidebarMenuOpen);
-          setSessionMenu(null);
-          setProjectMenuOpen(false);
-          setModeMenuOpen(false);
-          setBranchMenuOpen(false);
-          setProviderMenuOpen(false);
-          setPermissionMenuOpen(false);
-        }}
-        onSidebarWidthDelta={(delta) => setSidebarWidth((width) => clampSidebarWidth(width + delta))}
-        onSidebarWidthSet={(width) => setSidebarWidth(clampSidebarWidth(width))}
-      />
+    <main className={`codex-shell ${sidebarResizing ? "resizing-sidebar" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+      {sidebarCollapsed ? (
+        <CollapsedSidebarControls
+          onNewChat={startNewChat}
+          onSidebarExpand={() => {
+            setSidebarCollapsed(false);
+            closeFloatingMenus();
+          }}
+        />
+      ) : (
+        <Sidebar
+          activeSessionKey={selectedSession ? sessionKey(selectedSession) : null}
+          sessions={sessions}
+          sessionsLoading={sessionsLoading}
+          sidebarResizing={sidebarResizing}
+          sidebarMenuOpen={sidebarMenuOpen}
+          sidebarWidth={sidebarWidth}
+          onConversationSelect={selectSession}
+          onSessionMenuOpen={openSessionMenu}
+          onSessionPatch={(session, patch) => void updateLocalSessionState(session, patch)}
+          onNewChat={startNewChat}
+          onOpenSettings={openSettings}
+          onSidebarCollapse={() => {
+            setSidebarCollapsed(true);
+            closeFloatingMenus();
+          }}
+          onSidebarResizeStart={startSidebarResize}
+          onSidebarMenuOpen={() => {
+            setSidebarMenuOpen(!sidebarMenuOpen);
+            setSessionMenu(null);
+            setProjectMenuOpen(false);
+            setModeMenuOpen(false);
+            setBranchMenuOpen(false);
+            setProviderMenuOpen(false);
+            setPermissionMenuOpen(false);
+          }}
+          onSidebarWidthDelta={(delta) => setSidebarWidth((width) => clampSidebarWidth(width + delta))}
+          onSidebarWidthSet={(width) => setSidebarWidth(clampSidebarWidth(width))}
+        />
+      )}
 
       <section className="workspace">
-        <TopBar
-          detailsOpen={detailPanelOpen}
-          provider={provider}
-          onDetailsToggle={() => setDetailPanelOpen((open) => !open)}
-          onProviderChange={setProvider}
-        />
+        {sidebarCollapsed ? null : (
+          <TopBar
+            detailsOpen={detailPanelOpen}
+            provider={provider}
+            sidebarCollapsed={sidebarCollapsed}
+            onDetailsToggle={() => setDetailPanelOpen((open) => !open)}
+            onProviderChange={setProvider}
+            onSidebarToggle={() => {
+              setSidebarCollapsed(true);
+              closeFloatingMenus();
+            }}
+          />
+        )}
 
         <div className="chat-stage">
             {selectedSession ? (
@@ -1354,6 +1387,7 @@ function Sidebar({
   sidebarWidth,
   onOpenSettings,
   onNewChat,
+  onSidebarCollapse,
   onSidebarMenuOpen,
   onSidebarResizeStart,
   onSidebarWidthDelta,
@@ -1370,6 +1404,7 @@ function Sidebar({
   sidebarWidth: number;
   onNewChat: () => void;
   onOpenSettings: () => void;
+  onSidebarCollapse: () => void;
   onSidebarMenuOpen: () => void;
   onSidebarResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onSidebarWidthDelta: (delta: number) => void;
@@ -1409,12 +1444,13 @@ function Sidebar({
 
   return (
     <aside className="codex-sidebar" style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
-      <div className="window-lights" aria-hidden="true">
-        <PanelLeft size={15} />
+      <div className="window-lights">
+        <button aria-label="隐藏边栏" className="window-control-button" type="button" onClick={onSidebarCollapse}>
+          <PanelLeft size={15} />
+        </button>
         <span className="history-arrows">←</span>
         <span className="history-arrows muted">→</span>
       </div>
-
       <nav className="primary-nav" aria-label="Primary">
         <button type="button" onClick={onNewChat}>
           <Edit3 size={18} />
@@ -1550,6 +1586,31 @@ function Sidebar({
         onPointerDown={onSidebarResizeStart}
       />
     </aside>
+  );
+}
+
+function CollapsedSidebarControls({ onNewChat, onSidebarExpand }: { onNewChat: () => void; onSidebarExpand: () => void }) {
+  const expandSidebar = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onSidebarExpand();
+  };
+
+  return (
+    <div className="collapsed-sidebar-controls" aria-label="窗口导航">
+      <button aria-label="显示边栏" className="window-control-button" type="button" onClick={expandSidebar}>
+        <PanelLeft size={16} />
+      </button>
+      <button aria-label="返回" className="history-control" type="button" disabled>
+        ←
+      </button>
+      <button aria-label="前进" className="history-control muted" type="button" disabled>
+        →
+      </button>
+      <button aria-label="新对话" className="window-control-button" type="button" onClick={onNewChat}>
+        <Edit3 size={16} />
+      </button>
+    </div>
   );
 }
 
@@ -1832,12 +1893,16 @@ function TopBar({
   detailsOpen,
   provider,
   onDetailsToggle,
-  onProviderChange
+  onProviderChange,
+  onSidebarToggle,
+  sidebarCollapsed
 }: {
   detailsOpen: boolean;
   provider: ProviderId;
   onDetailsToggle: () => void;
   onProviderChange: (provider: ProviderId) => void;
+  onSidebarToggle: () => void;
+  sidebarCollapsed: boolean;
 }) {
   return (
     <header className="topbar">
@@ -1855,7 +1920,12 @@ function TopBar({
         <button className={`icon-button ${detailsOpen ? "active" : ""}`} aria-label="Conversation details" type="button" onClick={onDetailsToggle}>
           <Info size={16} />
         </button>
-        <button className="icon-button" aria-label="Sidebar" type="button">
+        <button
+          className={`icon-button ${!sidebarCollapsed ? "active" : ""}`}
+          aria-label={sidebarCollapsed ? "显示边栏" : "隐藏边栏"}
+          type="button"
+          onClick={onSidebarToggle}
+        >
           <PanelLeft size={16} />
         </button>
       </div>

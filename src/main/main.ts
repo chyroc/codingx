@@ -69,7 +69,7 @@ function registerIpcHandlers(): void {
   ipcHandlersRegistered = true;
 
   ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
-    const adapter = getAgentAdapter(request.provider);
+    const adapter = await getAgentAdapter(request.provider);
     const settings = await readAgentSettings();
     const providerEnv = providerEnvFromSettings(settings, request.provider);
     const runnableRequest = await resolveAgentWorkdir(request);
