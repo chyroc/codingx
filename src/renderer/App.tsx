@@ -2056,9 +2056,9 @@ const SessionTurnView = memo(function SessionTurnView({ turn }: { turn: SessionT
             </div>
           ) : null}
         </details>
-      ) : (
+      ) : !completed ? (
         <div className="turn-divider"><span>{completed ? `已处理 ${duration}` : "处理中"}</span></div>
-      )}
+      ) : null}
 
       {finalAnswer ? (
         <section className="assistant-answer-block">

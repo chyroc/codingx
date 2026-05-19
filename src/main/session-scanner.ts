@@ -184,6 +184,7 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
     }
 
     if (data.type === "event_msg" && payload?.type === "agent_message" && typeof payload.message === "string") {
+      if (payload.phase === "final_answer") continue;
       const text = cleanTranscriptText(payload.message);
       if (!text || isNoisyTranscriptText(text)) continue;
       const turn = ensureTurn();
