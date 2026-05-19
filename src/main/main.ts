@@ -12,6 +12,7 @@ import { findLocalSessionFile, loadSessionTranscript, scanLocalSessions } from "
 import { updateSessionState } from "./session-state-store.js";
 import { providerEnvFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
 import { resolveAgentWorkdir } from "./worktree.js";
+import { startAutomationServer } from "./automation-server.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -55,6 +56,11 @@ function createWindow(): void {
 app.whenReady().then(() => {
   registerIpcHandlers();
   createWindow();
+
+  if (process.env.CODINGX_AUTOMATION === "1" && mainWindow) {
+    const port = parseInt(process.env.CODINGX_AUTOMATION_PORT || "47321", 10);
+    startAutomationServer(mainWindow, port);
+  }
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
