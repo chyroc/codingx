@@ -1706,6 +1706,169 @@ button {
   font-size: 16px;
 }
 
+.shortcut-settings {
+  max-width: 780px;
+}
+
+.shortcut-search {
+  width: 100%;
+  height: 43px;
+  margin-bottom: 8px;
+  padding: 0 15px;
+  border: 1px solid #e3e5e7;
+  border-radius: 9px;
+  background: #fff;
+  color: #202326;
+  font-size: 14px;
+  outline: none;
+}
+
+.shortcut-search:focus {
+  border-color: #cfd3d7;
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.04);
+}
+
+.shortcut-table {
+  overflow: hidden;
+  border: 1px solid #e8e9eb;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.shortcut-header,
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px 46px;
+  align-items: center;
+}
+
+.shortcut-header {
+  height: 42px;
+  padding: 0 18px;
+  border-bottom: 1px solid #eceef0;
+  color: #7c8288;
+  font-size: 14px;
+}
+
+.shortcut-row {
+  min-height: 57px;
+  padding: 0 18px;
+  border-bottom: 1px solid #eceef0;
+}
+
+.shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.shortcut-command {
+  min-width: 0;
+}
+
+.shortcut-command strong {
+  display: block;
+  color: #202326;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.shortcut-command small {
+  display: block;
+  max-width: 340px;
+  margin-top: 3px;
+  overflow: hidden;
+  color: #6f757b;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut-bindings {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-pill,
+.shortcut-empty,
+.shortcut-capture {
+  display: inline-flex;
+  min-width: 42px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #f1f2f3;
+  color: #6b7177;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.shortcut-empty {
+  min-width: 52px;
+  padding: 0;
+  background: transparent;
+  color: #8c9298;
+  font-weight: 500;
+}
+
+.shortcut-capture {
+  width: 168px;
+  border: 1px solid #e2e4e6;
+  border-radius: 8px;
+  background: #fff;
+  color: #202326;
+  outline: none;
+}
+
+.shortcut-cancel,
+.shortcut-edit,
+.shortcut-trash {
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #9aa0a5;
+}
+
+.shortcut-cancel {
+  width: auto;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.shortcut-edit,
+.shortcut-trash {
+  width: 26px;
+}
+
+.shortcut-edit {
+  opacity: 0;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.shortcut-row:hover .shortcut-edit,
+.shortcut-bindings:focus-within .shortcut-edit {
+  opacity: 1;
+}
+
+.shortcut-edit:hover,
+.shortcut-trash:hover,
+.shortcut-cancel:hover {
+  background: #f2f3f4;
+  color: #202326;
+}
+
+.shortcut-trash:disabled {
+  opacity: 0.28;
+  pointer-events: none;
+}
+
 .mode-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -6,6 +6,7 @@ import type { LocalSession, ProviderId, SessionStatePatch } from "../shared/agen
 type StoredSessionState = {
   name?: string;
   pinnedAt?: number;
+  archived?: boolean;
   unread?: boolean;
   running?: boolean;
   updatedAt?: number;
@@ -46,6 +47,10 @@ export function updateSessionState(provider: ProviderId, sessionId: string, patc
     }
   }
 
+  if ("archived" in patch) {
+    next.archived = patch.archived === true;
+  }
+
   if ("unread" in patch) {
     next.unread = patch.unread === true;
   }
@@ -54,7 +59,7 @@ export function updateSessionState(provider: ProviderId, sessionId: string, patc
     next.running = patch.running === true;
   }
 
-  if (!next.name && !next.pinnedAt && !next.unread && !next.running) {
+  if (!next.name && !next.pinnedAt && !next.archived && !next.unread && !next.running) {
     delete file.sessions[key];
   } else {
     file.sessions[key] = next;
@@ -77,6 +82,7 @@ function applySessionState(session: LocalSession, state: StoredSessionState | un
     name: state.name ?? session.name,
     pinned: Boolean(state.pinnedAt),
     pinnedAt: state.pinnedAt,
+    archived: Boolean(state.archived),
     unread: Boolean(state.unread),
     running: Boolean(state.running)
   };
@@ -111,6 +117,7 @@ function normalizeSessions(sessions: unknown): Record<string, StoredSessionState
     normalized[key] = {
       ...(typeof item.name === "string" && item.name.trim() ? { name: item.name.trim() } : {}),
       ...(typeof item.pinnedAt === "number" ? { pinnedAt: item.pinnedAt } : {}),
+      ...(item.archived === true ? { archived: true } : {}),
       ...(item.unread === true ? { unread: true } : {}),
       ...(item.running === true ? { running: true } : {}),
       ...(typeof item.updatedAt === "number" ? { updatedAt: item.updatedAt } : {})

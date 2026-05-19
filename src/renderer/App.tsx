@@ -1,4 +1,4 @@
-import { memo, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDown,
@@ -36,9 +36,10 @@ import {
   ShieldCheck,
   Smartphone,
   TerminalSquare,
+  Trash2,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, BranchInfo, BranchSelectionMode, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -61,6 +62,12 @@ type CodexSpeed = "standard" | "fast";
 type ClaudeModelId = "default" | "sonnet" | "sonnet-1m" | "haiku" | "opus-1m";
 type ModelSubmenu = "codexModel" | "codexSpeed" | "claudeModel" | null;
 type SettingsSectionKey = "general" | "appearance" | "configuration" | "personalization" | "shortcuts" | "mcp" | "hooks" | "connections" | "git" | "environment" | "worktrees" | "browser" | "archived" | "usage";
+type ShortcutDefinition = {
+  id: string;
+  name: string;
+  description: string;
+  defaultBindings: string[];
+};
 type LiveActivity = {
   phase: "thinking" | "tool";
   text: string;
@@ -124,6 +131,80 @@ const runModeOptions: Array<{ value: AgentRunMode; label: string; icon: ReactNod
   { value: "worktree", label: "新工作树", icon: <CornerUpRight size={16} /> }
 ];
 
+const defaultAgentSettings: AgentSettings = {
+  env: {
+    claude: [],
+    codex: []
+  },
+  shortcuts: {}
+};
+
+const shortcutDefinitions: ShortcutDefinition[] = [
+  { id: "archive-chat", name: "归档聊天", description: "Archive the current chat", defaultBindings: ["Shift+Meta+A"] },
+  { id: "new-chat", name: "新对话", description: "Start a new chat", defaultBindings: ["Meta+N", "Shift+Meta+O"] },
+  { id: "open-side-chat", name: "打开侧边聊天", description: "Open the current chat in a side chat", defaultBindings: [] },
+  { id: "open-current-chat-new-window", name: "在新窗口中打开", description: "Open the current chat in a new window", defaultBindings: [] },
+  { id: "quick-chat", name: "新建快速对话", description: "Start a lightweight chat in the quick composer", defaultBindings: ["Alt+Meta+N"] },
+  { id: "pin-chat", name: "切换置顶状态", description: "Pin or unpin the current chat", defaultBindings: ["Alt+Meta+P"] },
+  { id: "find-current-chat", name: "查找", description: "Search the current chat", defaultBindings: ["Meta+F"] },
+  { id: "focus-browser-address", name: "聚焦浏览器地址栏", description: "Focus the in-app browser address bar", defaultBindings: ["Meta+L"] },
+  { id: "history-back", name: "返回", description: "Go back in navigation history", defaultBindings: ["Meta+["] },
+  { id: "history-forward", name: "前进", description: "Go forward in navigation history", defaultBindings: ["Meta+]"] },
+  { id: "next-chat", name: "下一个对话", description: "Switch to the next chat", defaultBindings: ["Shift+Meta+]"] },
+  { id: "previous-chat", name: "上一个对话", description: "Switch to the previous chat", defaultBindings: ["Shift+Meta+["] },
+  { id: "open-browser-tab", name: "打开浏览器标签页", description: "Open a browser tab", defaultBindings: ["Meta+T"] },
+  { id: "open-review-tab", name: "打开审阅标签页", description: "Open the review tab", defaultBindings: [] },
+  { id: "toggle-browser-panel", name: "显示/隐藏浏览器面板", description: "Show or hide the browser panel", defaultBindings: ["Shift+Meta+B"] },
+  { id: "toggle-sidebar", name: "切换边栏", description: "Show or hide the sidebar", defaultBindings: ["Meta+B"] },
+  { id: "toggle-side-panel", name: "切换侧边栏", description: "Show or hide the side panel", defaultBindings: ["Alt+Meta+B"] },
+  { id: "toggle-terminal", name: "切换终端", description: "Show or hide the terminal panel", defaultBindings: ["Meta+J"] },
+  { id: "open-folder", name: "打开文件夹", description: "Add a local project to Codex", defaultBindings: ["Meta+O"] },
+  { id: "reload-skills", name: "强制重新加载技能", description: "Refresh the skill catalog for the current conversation", defaultBindings: [] },
+  { id: "go-to-skills", name: "前往技能", description: "Browse installed and recommended skills", defaultBindings: [] },
+  { id: "install-workspace", name: "安装 Codex 工作空间", description: "Install dependencies for advanced local features", defaultBindings: [] },
+  { id: "keyboard-shortcuts", name: "键盘快捷方式", description: "Customize keyboard shortcuts", defaultBindings: [] },
+  { id: "open-mcp-settings", name: "MCP", description: "Configure MCP servers", defaultBindings: [] },
+  { id: "personalization-settings", name: "个性", description: "Adjust tone and response style", defaultBindings: [] },
+  { id: "feedback", name: "反馈", description: "Send product feedback to the Codex team", defaultBindings: [] },
+  { id: "sign-out", name: "注销", description: "Sign out of Codex", defaultBindings: [] },
+  { id: "manage-automations", name: "管理自动化功能", description: "Create or manage automations from the current app", defaultBindings: [] },
+  { id: "open-pet-overlay", name: "唤醒宠物", description: "Open the pet overlay", defaultBindings: [] },
+  { id: "open-voice-control", name: "打开控制窗口", description: "Open the voice control window", defaultBindings: [] },
+  { id: "open-settings", name: "设置", description: "Open Codex settings", defaultBindings: ["Meta+,"] },
+  { id: "approve-request", name: "Approve request", description: "Approve the active request", defaultBindings: ["Enter"] },
+  { id: "decline-request", name: "Decline request", description: "Decline the active request", defaultBindings: ["Escape"] },
+  { id: "close", name: "Close", description: "Close the active tab or window", defaultBindings: ["Meta+W"] },
+  { id: "open-model-picker", name: "打开模型选择器", description: "Open the composer model picker", defaultBindings: ["Control+Shift+M"] },
+  { id: "start-dictation", name: "开始听写", description: "Start dictation in the current composer", defaultBindings: ["Control+Shift+D"] },
+  { id: "toggle-voice-mode", name: "切换语音模式", description: "Start or stop voice mode", defaultBindings: ["Control+Shift+V"] },
+  { id: "copy-markdown", name: "复制为 Markdown", description: "Copy the current chat as Markdown", defaultBindings: [] },
+  { id: "copy-conversation-path", name: "Copy conversation path", description: "Copy the current chat path", defaultBindings: ["Alt+Shift+Meta+C"] },
+  { id: "copy-deeplink", name: "Copy deeplink", description: "Copy a deeplink to the current chat", defaultBindings: ["Alt+Meta+L"] },
+  { id: "copy-session-id", name: "Copy session id", description: "Copy the current chat session ID", defaultBindings: ["Alt+Meta+C"] },
+  { id: "copy-working-directory", name: "Copy working directory", description: "Copy the current chat working directory", defaultBindings: ["Shift+Meta+C"] },
+  { id: "hold-dictation", name: "按住听写快捷键", description: "Hold anywhere on desktop to dictate where supported", defaultBindings: [] },
+  { id: "toggle-dictation", name: "切换听写快捷键", description: "Press once anywhere on desktop to dictate where supported", defaultBindings: [] },
+  { id: "force-reload-browser-page", name: "Force Reload Browser Page", description: "Force reload the active browser page", defaultBindings: ["Shift+Meta+R"] },
+  { id: "toggle-popout-window", name: "弹出窗口快捷键", description: "Show or hide Popout Window from anywhere", defaultBindings: [] },
+  { id: "new-window", name: "New Window", description: "Open a new window", defaultBindings: ["Shift+Meta+N"] },
+  { id: "next-recent-chat", name: "下一个最近查看的聊天", description: "Cycle to the next recently viewed chat", defaultBindings: ["Control+Tab"] },
+  { id: "open-command-menu", name: "Open command menu", description: "Open the command menu", defaultBindings: ["Meta+K", "Shift+Meta+P"] },
+  { id: "previous-recent-chat", name: "上一个最近查看的聊天", description: "Cycle to the previous recently viewed chat", defaultBindings: ["Control+Shift+Tab"] },
+  { id: "reload-browser-page", name: "Reload Browser Page", description: "Reload the active browser page", defaultBindings: ["Meta+R"] },
+  { id: "rename-chat", name: "Rename chat", description: "Rename the current chat", defaultBindings: ["Alt+Meta+R"] },
+  { id: "search-chats", name: "Search Chats...", description: "Search chats", defaultBindings: ["Meta+G"] },
+  { id: "search-files", name: "Search Files...", description: "Search files", defaultBindings: ["Meta+P"] },
+  { id: "show-keyboard-shortcuts", name: "显示键盘快捷键", description: "Show the shortcuts available right now", defaultBindings: ["Shift+Meta+/"] },
+  ...Array.from({ length: 9 }, (_, index): ShortcutDefinition => ({
+    id: `open-slot-${index + 1}`,
+    name: `转到聊天 ${index + 1}`,
+    description: "Open the visible chat in this shortcut slot",
+    defaultBindings: [`Meta+${index + 1}`]
+  })),
+  { id: "toggle-file-tree", name: "Toggle File Tree", description: "Toggle the file tree panel", defaultBindings: ["Shift+Meta+E"] },
+  { id: "start-trace-recording", name: "Start Trace Recording", description: "Start or stop trace recording", defaultBindings: ["Shift+Meta+S"] }
+];
+
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
@@ -149,6 +230,8 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionKey>("general");
+  const [agentSettings, setAgentSettings] = useState<AgentSettings>(defaultAgentSettings);
   const [sessions, setSessions] = useState<LocalSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
@@ -166,6 +249,7 @@ export function App() {
   const liveToolCountRef = useRef(0);
   const selectedSessionRef = useRef<LocalSession | null>(null);
   const isRunningRef = useRef(false);
+  const agentSettingsRef = useRef(defaultAgentSettings);
   const foregroundChunkSessionRef = useRef<{ id: string; provider: ProviderId } | null>(null);
   const runningSessionKeysRef = useRef(new Set<string>());
   const unreadSessionKeysRef = useRef(new Set<string>());
@@ -274,6 +358,55 @@ export function App() {
   }, [isRunning]);
 
   useEffect(() => {
+    agentSettingsRef.current = agentSettings;
+  }, [agentSettings]);
+
+  useEffect(() => {
+    let active = true;
+    const getSettings = window.codingx?.getSettings;
+    if (!getSettings) {
+      return () => {
+        active = false;
+      };
+    }
+
+    void getSettings()
+      .then((nextSettings) => {
+        if (active) setAgentSettings(normalizeRendererSettings(nextSettings));
+      })
+      .catch(() => {
+        if (active) setAgentSettings(defaultAgentSettings);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const pressed = keyboardEventToShortcut(event);
+      if (!pressed) return;
+
+      const target = event.target instanceof Element ? event.target : null;
+      if (isEditableShortcutTarget(target, pressed)) return;
+
+      const definition = shortcutDefinitions.find((item) =>
+        shortcutBindingsFor(agentSettingsRef.current, item).some((binding) => shortcutBindingMatches(binding, pressed))
+      );
+      if (!definition) return;
+
+      if (runShortcut(definition.id)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [cwd, selectedSession, sessions, settingsOpen]);
+
+  useEffect(() => {
     let active = true;
     const session = selectedSession;
 
@@ -366,7 +499,7 @@ export function App() {
     };
   }, [cwd]);
 
-  function openSettings() {
+  function closeFloatingMenus() {
     setSidebarMenuOpen(false);
     setSessionMenu(null);
     setProjectMenuOpen(false);
@@ -374,7 +507,119 @@ export function App() {
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
     setPermissionMenuOpen(false);
+  }
+
+  function openSettings(section: SettingsSectionKey = "general") {
+    setSettingsSection(section);
+    closeFloatingMenus();
     setSettingsOpen(true);
+  }
+
+  function selectAdjacentSession(delta: number) {
+    const selectableSessions = sessions.filter((session) => !session.archived);
+    if (selectableSessions.length === 0) return false;
+    const currentIndex = selectedSession ? selectableSessions.findIndex((session) => sameSession(session, selectedSession)) : -1;
+    const nextIndex =
+      currentIndex < 0
+        ? delta > 0
+          ? 0
+          : selectableSessions.length - 1
+        : (currentIndex + delta + selectableSessions.length) % selectableSessions.length;
+    const nextSession = selectableSessions[nextIndex];
+    if (!nextSession) return false;
+    selectSession(nextSession);
+    return true;
+  }
+
+  function runShortcut(shortcutId: string): boolean {
+    if (shortcutId.startsWith("open-slot-")) {
+      const index = Number(shortcutId.replace("open-slot-", "")) - 1;
+      const session = sessions.filter((item) => !item.archived)[index];
+      if (!session) return false;
+      selectSession(session);
+      return true;
+    }
+
+    switch (shortcutId) {
+      case "new-chat":
+      case "quick-chat":
+        startNewChat();
+        return true;
+      case "pin-chat":
+        if (!selectedSession) return false;
+        void updateLocalSessionState(selectedSession, { pinned: !selectedSession.pinned });
+        return true;
+      case "archive-chat":
+        if (!selectedSession) return false;
+        void updateLocalSessionState(selectedSession, { archived: true });
+        return true;
+      case "keyboard-shortcuts":
+      case "show-keyboard-shortcuts":
+        openSettings("shortcuts");
+        return true;
+      case "open-settings":
+        openSettings();
+        return true;
+      case "open-mcp-settings":
+        openSettings("mcp");
+        return true;
+      case "personalization-settings":
+        openSettings("personalization");
+        return true;
+      case "toggle-sidebar":
+        setSidebarWidth((width) => (width <= SIDEBAR_MIN_WIDTH + 4 ? SIDEBAR_DEFAULT_WIDTH : SIDEBAR_MIN_WIDTH));
+        return true;
+      case "toggle-side-panel":
+      case "toggle-browser-panel":
+        setDetailPanelOpen((open) => !open);
+        return true;
+      case "next-chat":
+      case "next-recent-chat":
+        return selectAdjacentSession(1);
+      case "previous-chat":
+      case "previous-recent-chat":
+        return selectAdjacentSession(-1);
+      case "open-folder":
+        void addProjectDirectory();
+        return true;
+      case "copy-working-directory":
+        copyToClipboard(selectedSession?.cwd || cwd);
+        return true;
+      case "copy-conversation-path": {
+        const sourcePath = selectedSession?.sourcePath;
+        if (!sourcePath) return false;
+        copyToClipboard(sourcePath);
+        return true;
+      }
+      case "copy-deeplink":
+      case "copy-session-id":
+        if (!selectedSession) return false;
+        copyToClipboard(selectedSession.id);
+        return true;
+      case "rename-chat":
+        if (!selectedSession) return false;
+        setRenameSessionTarget(selectedSession);
+        return true;
+      case "close":
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return true;
+        }
+        closeFloatingMenus();
+        return true;
+      case "open-model-picker":
+        setProviderMenuOpen(true);
+        setProjectMenuOpen(false);
+        setModeMenuOpen(false);
+        setBranchMenuOpen(false);
+        setPermissionMenuOpen(false);
+        return true;
+      case "decline-request":
+        closeFloatingMenus();
+        return true;
+      default:
+        return false;
+    }
   }
 
   function selectSession(session: LocalSession) {
@@ -539,7 +784,13 @@ export function App() {
   if (settingsOpen) {
     return (
       <main className="codex-shell settings-only-shell">
-        <SettingsView onBack={() => setSettingsOpen(false)} />
+        <SettingsView
+          activeSection={settingsSection}
+          settings={agentSettings}
+          onBack={() => setSettingsOpen(false)}
+          onSectionChange={setSettingsSection}
+          onSettingsChange={(nextSettings) => setAgentSettings(normalizeRendererSettings(nextSettings))}
+        />
       </main>
     );
   }
@@ -1131,7 +1382,7 @@ function Sidebar({
   const [sortMode, setSortMode] = useState<SidebarSortMode>("updatedAt");
   const [archivedSessionKeys, setArchivedSessionKeys] = useState<Set<string>>(() => new Set());
   const availableSessions = useMemo(
-    () => sessions.filter((session) => !archivedSessionKeys.has(sessionKey(session))),
+    () => sessions.filter((session) => !session.archived && !archivedSessionKeys.has(sessionKey(session))),
     [archivedSessionKeys, sessions]
   );
   const pinnedSessions = useMemo(
@@ -1476,7 +1727,7 @@ function SessionContextMenu({
         重命名对话
         <small>⌥⌘R</small>
       </button>
-      <button type="button" disabled>
+      <button type="button" onClick={() => onPatch(session, { archived: true })}>
         <Archive size={16} />
         归档对话
         <small>⇧⌘A</small>
@@ -2788,8 +3039,138 @@ function isNoisyLiveStatus(text: string | undefined): boolean {
   return normalized.startsWith("{") && normalized.endsWith("}");
 }
 
-function SettingsView({ onBack }: { onBack: () => void }) {
-  const [selectedSection, setSelectedSection] = useState<SettingsSectionKey>("general");
+function normalizeRendererSettings(settings?: Partial<AgentSettings> | null): AgentSettings {
+  return {
+    env: {
+      claude: normalizeRendererEnv(settings?.env?.claude),
+      codex: normalizeRendererEnv(settings?.env?.codex)
+    },
+    shortcuts: normalizeRendererShortcuts(settings?.shortcuts)
+  };
+}
+
+function normalizeRendererEnv(items: unknown): AgentEnvironmentVariable[] {
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter((item): item is AgentEnvironmentVariable => Boolean(item) && typeof item === "object" && "key" in item)
+    .map((item) => ({
+      key: typeof item.key === "string" ? item.key : "",
+      value: typeof item.value === "string" ? item.value : "",
+      enabled: item.enabled !== false
+    }))
+    .filter((item) => item.key.trim() || item.value.trim());
+}
+
+function normalizeRendererShortcuts(items: unknown): AgentShortcutSettings {
+  if (!items || typeof items !== "object" || Array.isArray(items)) return {};
+
+  const shortcuts: AgentShortcutSettings = {};
+  for (const [key, value] of Object.entries(items as Record<string, unknown>)) {
+    const shortcutId = key.trim();
+    if (!shortcutId) continue;
+    if (!Array.isArray(value)) continue;
+
+    shortcuts[shortcutId] = value
+      .filter((item): item is string => typeof item === "string")
+      .map(canonicalShortcut)
+      .filter(Boolean);
+  }
+
+  return shortcuts;
+}
+
+function shortcutBindingsFor(settings: AgentSettings, definition: ShortcutDefinition): string[] {
+  const savedBindings = settings.shortcuts[definition.id];
+  return savedBindings ? savedBindings : definition.defaultBindings;
+}
+
+function shortcutBindingMatches(left: string, right: string): boolean {
+  return canonicalShortcut(left) === canonicalShortcut(right);
+}
+
+const shortcutModifierOrder = ["Control", "Alt", "Shift", "Meta"] as const;
+
+function normalizeShortcutKey(key: string): string {
+  if (key === " ") return "Space";
+  if (key === "Esc") return "Escape";
+  if (key === "Return") return "Enter";
+  if (key.length === 1) return key.toUpperCase();
+  return key;
+}
+
+function canonicalShortcut(binding: string): string {
+  const parts = binding
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const modifiers = new Set<string>();
+  const keys: string[] = [];
+
+  for (const part of parts) {
+    const normalized = normalizeShortcutKey(part);
+    const modifier = shortcutModifierOrder.find((item) => item.toLowerCase() === normalized.toLowerCase());
+    if (modifier) {
+      modifiers.add(modifier);
+    } else {
+      keys.push(normalized);
+    }
+  }
+
+  const orderedModifiers = shortcutModifierOrder.filter((modifier) => modifiers.has(modifier));
+  return [...orderedModifiers, ...keys].join("+");
+}
+
+function keyboardEventToShortcut(event: KeyboardEvent | ReactKeyboardEvent<Element>): string | null {
+  const key = normalizeShortcutKey(event.key);
+  if (["Control", "Alt", "Shift", "Meta"].includes(key)) return null;
+
+  const parts: string[] = [];
+  if (event.ctrlKey) parts.push("Control");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  if (event.metaKey) parts.push("Meta");
+  parts.push(key);
+
+  return canonicalShortcut(parts.join("+"));
+}
+
+function formatShortcut(binding: string): string {
+  if (!binding) return "未指定";
+  return canonicalShortcut(binding)
+    .split("+")
+    .map((part) => {
+      if (part === "Meta") return "⌘";
+      if (part === "Shift") return "⇧";
+      if (part === "Alt") return "⌥";
+      if (part === "Control") return "⌃";
+      if (part === "Enter") return "↩";
+      if (part === "Space") return "Space";
+      return part;
+    })
+    .join("");
+}
+
+function isEditableShortcutTarget(target: Element | null, shortcut = ""): boolean {
+  if (!target) return false;
+  const editable = target.closest("input, textarea, [contenteditable='true']");
+  if (!editable) return false;
+  return !["Escape", "Meta+,", "Shift+Meta+/"].some((binding) => shortcutBindingMatches(binding, shortcut));
+}
+
+function SettingsView({
+  activeSection,
+  settings,
+  onBack,
+  onSectionChange,
+  onSettingsChange
+}: {
+  activeSection: SettingsSectionKey;
+  settings: AgentSettings;
+  onBack: () => void;
+  onSectionChange: (section: SettingsSectionKey) => void;
+  onSettingsChange: (settings: AgentSettings) => void;
+}) {
   const sidebarItems = [
     { key: "general", icon: Settings, label: "常规" },
     { key: "appearance", icon: Circle, label: "外观" },
@@ -2806,7 +3187,7 @@ function SettingsView({ onBack }: { onBack: () => void }) {
     { key: "archived", icon: Archive, label: "已归档对话" },
     { key: "usage", icon: Gauge, label: "使用情况和计费" }
   ] as const;
-  const currentLabel = sidebarItems.find((item) => item.key === selectedSection)?.label ?? "常规";
+  const currentLabel = sidebarItems.find((item) => item.key === activeSection)?.label ?? "常规";
 
   return (
     <div className="settings-screen">
@@ -2815,7 +3196,7 @@ function SettingsView({ onBack }: { onBack: () => void }) {
           ← 返回应用
         </button>
         {sidebarItems.map(({ icon: Icon, key, label }) => (
-          <button key={key} className={selectedSection === key ? "selected" : ""} type="button" onClick={() => setSelectedSection(key)}>
+          <button key={key} className={activeSection === key ? "selected" : ""} type="button" onClick={() => onSectionChange(key)}>
             <Icon size={18} />
             {label}
           </button>
@@ -2823,9 +3204,10 @@ function SettingsView({ onBack }: { onBack: () => void }) {
       </aside>
 
       <section className="settings-content">
-        {selectedSection === "general" ? <GeneralSettings /> : null}
-        {selectedSection === "environment" ? <EnvironmentSettings /> : null}
-        {selectedSection !== "general" && selectedSection !== "environment" ? <PlaceholderSettings title={currentLabel} /> : null}
+        {activeSection === "general" ? <GeneralSettings /> : null}
+        {activeSection === "shortcuts" ? <ShortcutSettings settings={settings} onSettingsChange={onSettingsChange} /> : null}
+        {activeSection === "environment" ? <EnvironmentSettings initialSettings={settings} onSettingsChange={onSettingsChange} /> : null}
+        {activeSection !== "general" && activeSection !== "shortcuts" && activeSection !== "environment" ? <PlaceholderSettings title={currentLabel} /> : null}
       </section>
     </div>
   );
@@ -2876,35 +3258,144 @@ function GeneralSettings() {
   );
 }
 
-function EnvironmentSettings() {
-  const [settings, setSettings] = useState<AgentSettings>({ env: { claude: [], codex: [] } });
-  const [status, setStatus] = useState("正在读取配置...");
+function ShortcutSettings({ settings, onSettingsChange }: { settings: AgentSettings; onSettingsChange: (settings: AgentSettings) => void }) {
+  const [query, setQuery] = useState("");
+  const [captureId, setCaptureId] = useState<string | null>(null);
+  const [localSettings, setLocalSettings] = useState<AgentSettings>(() => normalizeRendererSettings(settings));
 
   useEffect(() => {
-    let active = true;
-    if (!window.codingx.getSettings) {
-      setStatus("当前 Electron preload 不支持设置接口，请重启应用。");
-      return () => {
-        active = false;
-      };
+    setLocalSettings(normalizeRendererSettings(settings));
+  }, [settings]);
+
+  const filteredDefinitions = useMemo(() => {
+    const searchTerm = query.trim().toLowerCase();
+    if (!searchTerm) return shortcutDefinitions;
+
+    return shortcutDefinitions.filter((definition) =>
+      [definition.name, definition.description, ...shortcutBindingsFor(localSettings, definition).map(formatShortcut)].some((value) =>
+        value.toLowerCase().includes(searchTerm)
+      )
+    );
+  }, [localSettings, query]);
+
+  const persistShortcuts = async (shortcuts: AgentShortcutSettings) => {
+    const nextSettings = normalizeRendererSettings({ ...localSettings, shortcuts });
+    setLocalSettings(nextSettings);
+    onSettingsChange(nextSettings);
+    if (!window.codingx.updateSettings) return;
+
+    try {
+      const saved = normalizeRendererSettings(await window.codingx.updateSettings(nextSettings));
+      setLocalSettings(saved);
+      onSettingsChange(saved);
+    } catch {
+      // Keep the optimistic value active for this window.
+    }
+  };
+
+  const setShortcut = (definition: ShortcutDefinition, binding: string) => {
+    void persistShortcuts({ ...localSettings.shortcuts, [definition.id]: [binding] });
+    setCaptureId(null);
+  };
+
+  const clearShortcut = (definition: ShortcutDefinition) => {
+    const nextShortcuts = { ...localSettings.shortcuts };
+    if (Object.prototype.hasOwnProperty.call(nextShortcuts, definition.id)) {
+      delete nextShortcuts[definition.id];
+    } else {
+      nextShortcuts[definition.id] = [];
+    }
+    void persistShortcuts(nextShortcuts);
+  };
+
+  const handleCaptureKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, definition: ShortcutDefinition) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      setCaptureId(null);
+      return;
     }
 
-    window.codingx
-      .getSettings()
-      .then((nextSettings) => {
-        if (!active) return;
-        setSettings(nextSettings);
-        setStatus("配置保存在 ~/\.codingx/agent-settings.json");
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setStatus(error instanceof Error ? error.message : String(error));
-      });
+    const binding = keyboardEventToShortcut(event);
+    if (binding) setShortcut(definition, binding);
+  };
 
-    return () => {
-      active = false;
-    };
-  }, []);
+  return (
+    <>
+      <h2>键盘快捷键</h2>
+      <section className="settings-group no-card shortcut-settings">
+        <input
+          className="shortcut-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索快捷键"
+          spellCheck={false}
+        />
+        <div className="shortcut-table">
+          <div className="shortcut-header">
+            <span>命令</span>
+            <span>按键绑定</span>
+            <span />
+          </div>
+          {filteredDefinitions.map((definition) => {
+            const bindings = shortcutBindingsFor(localSettings, definition);
+            const displayBindings = bindings.length > 0 ? bindings : [""];
+            const isCapturing = captureId === definition.id;
+
+            return (
+              <div className="shortcut-row" key={definition.id}>
+                <span className="shortcut-command">
+                  <strong>{definition.name}</strong>
+                  <small>{definition.description}</small>
+                </span>
+                <span className="shortcut-bindings">
+                  {isCapturing ? (
+                    <>
+                      <button className="shortcut-capture" type="button" autoFocus onKeyDown={(event) => handleCaptureKeyDown(event, definition)}>
+                        按下快捷键
+                      </button>
+                      <button className="shortcut-cancel" type="button" onClick={() => setCaptureId(null)}>
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {displayBindings.map((binding, index) => (
+                        <span className={binding ? "shortcut-pill" : "shortcut-empty"} key={`${definition.id}-${binding || index}`}>
+                          {binding ? formatShortcut(binding) : "未指定"}
+                        </span>
+                      ))}
+                      <button className="shortcut-edit" type="button" aria-label={`修改 ${definition.name}`} onClick={() => setCaptureId(definition.id)}>
+                        <Edit3 size={15} />
+                      </button>
+                    </>
+                  )}
+                </span>
+                <button className="shortcut-trash" type="button" aria-label={`重置 ${definition.name}`} onClick={() => clearShortcut(definition)} disabled={isCapturing}>
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </>
+  );
+}
+
+function EnvironmentSettings({
+  initialSettings,
+  onSettingsChange
+}: {
+  initialSettings: AgentSettings;
+  onSettingsChange: (settings: AgentSettings) => void;
+}) {
+  const [settings, setSettings] = useState<AgentSettings>(() => normalizeRendererSettings(initialSettings));
+  const [status, setStatus] = useState("配置保存在 ~/\.codingx/agent-settings.json");
+
+  useEffect(() => {
+    setSettings(normalizeRendererSettings(initialSettings));
+  }, [initialSettings]);
 
   const updateEnv = (provider: ProviderId, index: number, patch: Partial<AgentEnvironmentVariable>) => {
     setSettings((current) => ({
@@ -2937,11 +3428,16 @@ function EnvironmentSettings() {
   };
 
   const save = async () => {
-    if (!window.codingx.updateSettings) return;
+    if (!window.codingx.updateSettings) {
+      setStatus("当前 Electron preload 不支持设置接口，请重启应用。");
+      return;
+    }
+
     setStatus("正在保存...");
     try {
-      const saved = await window.codingx.updateSettings(settings);
+      const saved = normalizeRendererSettings(await window.codingx.updateSettings(settings));
       setSettings(saved);
+      onSettingsChange(saved);
       setStatus("已保存。新的对话会使用这些环境变量。");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));

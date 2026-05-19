@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentEnvironmentVariable, AgentSettings, ProviderId } from "../shared/agent.js";
+import type { AgentEnvironmentVariable, AgentSettings, AgentShortcutSettings, ProviderId } from "../shared/agent.js";
 
 const configDir = join(homedir(), "\.codingx");
 const settingsFile = join(configDir, "agent-settings.json");
@@ -10,7 +10,8 @@ const defaultSettings: AgentSettings = {
   env: {
     claude: [],
     codex: []
-  }
+  },
+  shortcuts: {}
 };
 
 const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -47,7 +48,8 @@ function normalizeSettings(settings: Partial<AgentSettings>): AgentSettings {
     env: {
       claude: normalizeEnvList(settings.env?.claude),
       codex: normalizeEnvList(settings.env?.codex)
-    }
+    },
+    shortcuts: normalizeShortcutSettings(settings.shortcuts)
   };
 }
 
@@ -61,4 +63,26 @@ function normalizeEnvList(items: unknown): AgentEnvironmentVariable[] {
       enabled: item.enabled !== false
     }))
     .filter((item) => item.key.length > 0);
+}
+
+function normalizeShortcutSettings(items: unknown): AgentShortcutSettings {
+  if (!items || typeof items !== "object" || Array.isArray(items)) return {};
+
+  const shortcuts: AgentShortcutSettings = {};
+  for (const [key, value] of Object.entries(items as Record<string, unknown>)) {
+    const cleanKey = key.trim();
+    if (!cleanKey) continue;
+
+    if (Array.isArray(value)) {
+      shortcuts[cleanKey] = value
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean);
+    } else if (typeof value === "string") {
+      const binding = value.trim();
+      if (binding) shortcuts[cleanKey] = [binding];
+    }
+  }
+
+  return shortcuts;
 }

@@ -62,6 +62,7 @@ export type LocalSession = {
   sourcePath?: string;
   pinned?: boolean;
   pinnedAt?: number;
+  archived?: boolean;
   unread?: boolean;
   running?: boolean;
 };
@@ -69,6 +70,7 @@ export type LocalSession = {
 export type SessionStatePatch = {
   name?: string | null;
   pinned?: boolean;
+  archived?: boolean;
   unread?: boolean;
   running?: boolean;
 };
@@ -132,6 +134,9 @@ export type AgentEnvironmentVariable = {
   enabled: boolean;
 };
 
+export type AgentShortcutSettings = Record<string, string[]>;
+
 export type AgentSettings = {
   env: Record<ProviderId, AgentEnvironmentVariable[]>;
+  shortcuts: AgentShortcutSettings;
 };
