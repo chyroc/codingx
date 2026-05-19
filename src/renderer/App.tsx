@@ -20,6 +20,7 @@ import {
   Gauge,
   GitBranch,
   Grid2X2,
+  Hand,
   History,
   Info,
   Laptop,
@@ -35,7 +36,7 @@ import {
   TerminalSquare,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentSettings, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentSettings, BranchInfo, ChatChunk, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -89,6 +90,12 @@ const claudeModelOptions: Array<{ value: ClaudeModelId; label: string }> = [
   { value: "opus-1m", label: "Opus (1M context)" }
 ];
 
+const permissionOptions: Array<{ value: AgentPermissionMode; label: string; icon: ReactNode }> = [
+  { value: "default", label: "默认权限", icon: <Hand size={16} /> },
+  { value: "auto", label: "自动审核", icon: <TerminalSquare size={16} /> },
+  { value: "full", label: "完全访问权限", icon: <ShieldAlert size={16} /> }
+];
+
 export function App() {
   const [provider, setProvider] = useState<ProviderId>("codex");
   const [prompt, setPrompt] = useState("");
@@ -101,10 +108,12 @@ export function App() {
   const [claudeModel, setClaudeModel] = useState<ClaudeModelId>("default");
   const [claudeFast, setClaudeFast] = useState(false);
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
+  const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>("full");
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -183,21 +192,22 @@ export function App() {
   }, [messages]);
 
   useEffect(() => {
-    if (!projectMenuOpen && !modeMenuOpen && !branchMenuOpen && !providerMenuOpen) return;
+    if (!projectMenuOpen && !modeMenuOpen && !branchMenuOpen && !providerMenuOpen && !permissionMenuOpen) return;
 
     const closeContextMenus = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(".context-pill, .project-menu, .mode-menu, .branch-menu, .model-text, .provider-menu, .model-submenu")) return;
+      if (target?.closest(".context-pill, .project-menu, .mode-menu, .branch-menu, .model-text, .provider-menu, .model-submenu, .permission-chip, .permission-menu")) return;
 
       setProjectMenuOpen(false);
       setModeMenuOpen(false);
       setBranchMenuOpen(false);
       setProviderMenuOpen(false);
+      setPermissionMenuOpen(false);
     };
 
     document.addEventListener("pointerdown", closeContextMenus, true);
     return () => document.removeEventListener("pointerdown", closeContextMenus, true);
-  }, [branchMenuOpen, modeMenuOpen, projectMenuOpen, providerMenuOpen]);
+  }, [branchMenuOpen, modeMenuOpen, permissionMenuOpen, projectMenuOpen, providerMenuOpen]);
 
   useEffect(() => {
     let active = true;
@@ -295,6 +305,7 @@ export function App() {
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
     setSettingsOpen(true);
   }
 
@@ -311,6 +322,7 @@ export function App() {
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
   }
 
   function startNewChat() {
@@ -324,6 +336,7 @@ export function App() {
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
   }
 
   function selectProject(project: ProjectInfo) {
@@ -332,6 +345,7 @@ export function App() {
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
   }
 
   async function addProjectDirectory() {
@@ -345,12 +359,14 @@ export function App() {
       setModeMenuOpen(false);
       setBranchMenuOpen(false);
       setProviderMenuOpen(false);
+      setPermissionMenuOpen(false);
     }
   }
 
   async function selectBranch(branch: BranchInfo) {
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
     if (branch.current) return;
 
     const checkoutBranch = window.codingx?.checkoutBranch;
@@ -470,6 +486,9 @@ export function App() {
     setLiveActivity({ phase: "thinking", text: "正在思考", updatedAt: Date.now() });
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
+    setBranchMenuOpen(false);
+    setProviderMenuOpen(false);
+    setPermissionMenuOpen(false);
     setMessages((current) => [
       ...current,
       {
@@ -487,7 +506,7 @@ export function App() {
         throw new Error("Electron preload is unavailable. Restart the desktop app to use agents.");
       }
 
-      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort });
+      await window.codingx.chat({ provider, prompt: text, cwd, model: requestModel(provider, codexModel, claudeModel), effort, permissionMode });
     } catch (error) {
       setMessages((current) => [
         ...current,
@@ -521,6 +540,7 @@ export function App() {
           setModeMenuOpen(false);
           setBranchMenuOpen(false);
           setProviderMenuOpen(false);
+          setPermissionMenuOpen(false);
         }}
         onConversationSelect={selectSession}
         onNewChat={startNewChat}
@@ -532,6 +552,7 @@ export function App() {
           setModeMenuOpen(false);
           setBranchMenuOpen(false);
           setProviderMenuOpen(false);
+          setPermissionMenuOpen(false);
         }}
       />
 
@@ -558,6 +579,8 @@ export function App() {
                 effort={effort}
                 isRunning={isRunning}
                 modeMenuOpen={modeMenuOpen}
+                permissionMenuOpen={permissionMenuOpen}
+                permissionMode={permissionMode}
                 onAddProjectDirectory={addProjectDirectory}
                 onCreateBranch={createBranch}
                 onProviderChange={setProvider}
@@ -575,6 +598,7 @@ export function App() {
                   setProjectMenuOpen(false);
                   setModeMenuOpen(false);
                   setProviderMenuOpen(false);
+                  setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
@@ -588,6 +612,7 @@ export function App() {
                   setProjectMenuOpen(false);
                   setBranchMenuOpen(false);
                   setProviderMenuOpen(false);
+                  setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
@@ -596,6 +621,7 @@ export function App() {
                   setModeMenuOpen(false);
                   setBranchMenuOpen(false);
                   setProviderMenuOpen(false);
+                  setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
@@ -604,9 +630,20 @@ export function App() {
                   setProjectMenuOpen(false);
                   setModeMenuOpen(false);
                   setBranchMenuOpen(false);
+                  setPermissionMenuOpen(false);
                   setSidebarMenuOpen(false);
                   setConversationMenuOpen(false);
                 }}
+                setPermissionMenuOpen={(open) => {
+                  setPermissionMenuOpen(open);
+                  setProjectMenuOpen(false);
+                  setModeMenuOpen(false);
+                  setBranchMenuOpen(false);
+                  setProviderMenuOpen(false);
+                  setSidebarMenuOpen(false);
+                  setConversationMenuOpen(false);
+                }}
+                setPermissionMode={setPermissionMode}
                 setPrompt={setPrompt}
                 submit={submit}
                 title={sessionTitle(selectedSession)}
@@ -632,6 +669,8 @@ export function App() {
                   effort={effort}
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
+                  permissionMenuOpen={permissionMenuOpen}
+                  permissionMode={permissionMode}
                   onAddProjectDirectory={addProjectDirectory}
                   onCreateBranch={createBranch}
                   onProviderChange={setProvider}
@@ -649,6 +688,7 @@ export function App() {
                     setProjectMenuOpen(false);
                     setModeMenuOpen(false);
                     setProviderMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -662,6 +702,7 @@ export function App() {
                     setProjectMenuOpen(false);
                     setBranchMenuOpen(false);
                     setProviderMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -670,6 +711,7 @@ export function App() {
                     setModeMenuOpen(false);
                     setBranchMenuOpen(false);
                     setProviderMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -678,9 +720,20 @@ export function App() {
                     setProjectMenuOpen(false);
                     setModeMenuOpen(false);
                     setBranchMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
+                  setPermissionMenuOpen={(open) => {
+                    setPermissionMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setModeMenuOpen(false);
+                    setBranchMenuOpen(false);
+                    setProviderMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setPermissionMode={setPermissionMode}
                   setPrompt={setPrompt}
                   submit={submit}
                 />
@@ -706,6 +759,8 @@ export function App() {
                   effort={effort}
                   isRunning={isRunning}
                   modeMenuOpen={modeMenuOpen}
+                  permissionMenuOpen={permissionMenuOpen}
+                  permissionMode={permissionMode}
                   onAddProjectDirectory={addProjectDirectory}
                   onCreateBranch={createBranch}
                   onProviderChange={setProvider}
@@ -723,6 +778,7 @@ export function App() {
                     setProjectMenuOpen(false);
                     setModeMenuOpen(false);
                     setProviderMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -736,6 +792,7 @@ export function App() {
                     setProjectMenuOpen(false);
                     setBranchMenuOpen(false);
                     setProviderMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -744,6 +801,7 @@ export function App() {
                     setModeMenuOpen(false);
                     setBranchMenuOpen(false);
                     setProviderMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
@@ -752,9 +810,20 @@ export function App() {
                     setProjectMenuOpen(false);
                     setModeMenuOpen(false);
                     setBranchMenuOpen(false);
+                    setPermissionMenuOpen(false);
                     setSidebarMenuOpen(false);
                     setConversationMenuOpen(false);
                   }}
+                  setPermissionMenuOpen={(open) => {
+                    setPermissionMenuOpen(open);
+                    setProjectMenuOpen(false);
+                    setModeMenuOpen(false);
+                    setBranchMenuOpen(false);
+                    setProviderMenuOpen(false);
+                    setSidebarMenuOpen(false);
+                    setConversationMenuOpen(false);
+                  }}
+                  setPermissionMode={setPermissionMode}
                   setPrompt={setPrompt}
                   submit={submit}
                 />
@@ -1093,6 +1162,8 @@ function Composer({
   effort,
   isRunning,
   modeMenuOpen,
+  permissionMenuOpen,
+  permissionMode,
   onAddProjectDirectory,
   onCreateBranch,
   onProviderChange,
@@ -1112,6 +1183,8 @@ function Composer({
   setCodexSpeed,
   setEffort,
   setModeMenuOpen,
+  setPermissionMenuOpen,
+  setPermissionMode,
   setProjectMenuOpen,
   setProviderMenuOpen,
   setPrompt,
@@ -1130,6 +1203,8 @@ function Composer({
   effort: "low" | "medium" | "high" | "max";
   isRunning: boolean;
   modeMenuOpen: boolean;
+  permissionMenuOpen: boolean;
+  permissionMode: AgentPermissionMode;
   onAddProjectDirectory: () => void;
   onCreateBranch: () => void;
   onProviderChange: (provider: ProviderId) => void;
@@ -1149,6 +1224,8 @@ function Composer({
   setCodexSpeed: (speed: CodexSpeed) => void;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
   setModeMenuOpen: (open: boolean) => void;
+  setPermissionMenuOpen: (open: boolean) => void;
+  setPermissionMode: (mode: AgentPermissionMode) => void;
   setProjectMenuOpen: (open: boolean) => void;
   setProviderMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
@@ -1158,6 +1235,7 @@ function Composer({
   const [modelSubmenu, setModelSubmenu] = useState<ModelSubmenu>(null);
   const displayModel = provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel);
   const displayEffort = effortLabel(effort);
+  const permissionLabel = permissionOptions.find((option) => option.value === permissionMode)?.label ?? "完全访问权限";
 
   useEffect(() => {
     if (!providerMenuOpen) setModelSubmenu(null);
@@ -1183,9 +1261,9 @@ function Composer({
           <button className="plain-plus" aria-label="Attach" type="button">
             <Plus size={21} />
           </button>
-          <button className="permission-chip" type="button">
+          <button className={`permission-chip ${permissionMenuOpen ? "open" : ""}`} type="button" onClick={() => setPermissionMenuOpen(!permissionMenuOpen)}>
             <ShieldAlert size={15} />
-            完全访问权限
+            {permissionLabel}
             <ChevronDown size={14} />
           </button>
         </div>
@@ -1249,7 +1327,36 @@ function Composer({
           onSubmenuChange={setModelSubmenu}
         />
       ) : null}
+      {permissionMenuOpen ? (
+        <PermissionMenu
+          permissionMode={permissionMode}
+          onSelectPermission={(mode) => {
+            setPermissionMode(mode);
+            setPermissionMenuOpen(false);
+          }}
+        />
+      ) : null}
     </form>
+  );
+}
+
+function PermissionMenu({
+  onSelectPermission,
+  permissionMode
+}: {
+  onSelectPermission: (mode: AgentPermissionMode) => void;
+  permissionMode: AgentPermissionMode;
+}) {
+  return (
+    <div className="floating-menu permission-menu">
+      {permissionOptions.map((option) => (
+        <button key={option.value} type="button" onClick={() => onSelectPermission(option.value)}>
+          {option.icon}
+          <span>{option.label}</span>
+          {permissionMode === option.value ? <Check size={16} /> : null}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -1533,6 +1640,8 @@ function ChatDetailView({
   effort,
   isRunning,
   modeMenuOpen,
+  permissionMenuOpen,
+  permissionMode,
   onAddProjectDirectory,
   onCreateBranch,
   onProviderChange,
@@ -1552,6 +1661,8 @@ function ChatDetailView({
   setCodexSpeed,
   setEffort,
   setModeMenuOpen,
+  setPermissionMenuOpen,
+  setPermissionMode,
   setProjectMenuOpen,
   setProviderMenuOpen,
   setPrompt,
@@ -1575,6 +1686,8 @@ function ChatDetailView({
   effort: "low" | "medium" | "high" | "max";
   isRunning: boolean;
   modeMenuOpen: boolean;
+  permissionMenuOpen: boolean;
+  permissionMode: AgentPermissionMode;
   onAddProjectDirectory: () => void;
   onCreateBranch: () => void;
   onProviderChange: (provider: ProviderId) => void;
@@ -1594,6 +1707,8 @@ function ChatDetailView({
   setCodexSpeed: (speed: CodexSpeed) => void;
   setEffort: (effort: "low" | "medium" | "high" | "max") => void;
   setModeMenuOpen: (open: boolean) => void;
+  setPermissionMenuOpen: (open: boolean) => void;
+  setPermissionMode: (mode: AgentPermissionMode) => void;
   setProjectMenuOpen: (open: boolean) => void;
   setProviderMenuOpen: (open: boolean) => void;
   setPrompt: (prompt: string) => void;
@@ -1695,6 +1810,8 @@ function ChatDetailView({
           effort={effort}
           isRunning={isRunning}
           modeMenuOpen={modeMenuOpen}
+          permissionMenuOpen={permissionMenuOpen}
+          permissionMode={permissionMode}
           onAddProjectDirectory={onAddProjectDirectory}
           onCreateBranch={onCreateBranch}
           onProviderChange={onProviderChange}
@@ -1714,6 +1831,8 @@ function ChatDetailView({
           setCodexSpeed={setCodexSpeed}
           setEffort={setEffort}
           setModeMenuOpen={setModeMenuOpen}
+          setPermissionMenuOpen={setPermissionMenuOpen}
+          setPermissionMode={setPermissionMode}
           setProjectMenuOpen={setProjectMenuOpen}
           setProviderMenuOpen={setProviderMenuOpen}
           setPrompt={setPrompt}

@@ -2,13 +2,58 @@ import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { ChatRequest, ChatResult } from "../../shared/agent.js";
+import type { AgentPermissionMode, ChatRequest, ChatResult } from "../../shared/agent.js";
 import type { AgentAdapter, ChunkEmitter, JsonRpcMessage } from "./types.js";
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 };
+
+type CodexApprovalPolicy = "never" | "on-request" | "on-failure" | "untrusted";
+type CodexThreadSandbox = "read-only" | "workspace-write" | "danger-full-access";
+type CodexSandboxPolicy =
+  | { type: "readOnly" }
+  | {
+      type: "workspaceWrite";
+      writableRoots: string[];
+      networkAccess: boolean;
+      excludeTmpdirEnvVar: boolean;
+      excludeSlashTmp: boolean;
+    }
+  | { type: "dangerFullAccess" };
+
+function codexPermissionParams(permissionMode: AgentPermissionMode | undefined, cwd: string) {
+  const workspaceWrite: CodexSandboxPolicy = {
+    type: "workspaceWrite",
+    writableRoots: [cwd],
+    networkAccess: true,
+    excludeTmpdirEnvVar: false,
+    excludeSlashTmp: false
+  };
+
+  if (permissionMode === "full") {
+    return {
+      approvalPolicy: "never" as CodexApprovalPolicy,
+      threadSandbox: "danger-full-access" as CodexThreadSandbox,
+      sandboxPolicy: { type: "dangerFullAccess" } as CodexSandboxPolicy
+    };
+  }
+
+  if (permissionMode === "auto") {
+    return {
+      approvalPolicy: "on-failure" as CodexApprovalPolicy,
+      threadSandbox: "workspace-write" as CodexThreadSandbox,
+      sandboxPolicy: workspaceWrite
+    };
+  }
+
+  return {
+    approvalPolicy: "on-request" as CodexApprovalPolicy,
+    threadSandbox: "workspace-write" as CodexThreadSandbox,
+    sandboxPolicy: workspaceWrite
+  };
+}
 
 class CodexAppServerClient {
   private process?: ChildProcessWithoutNullStreams;
@@ -74,11 +119,13 @@ class CodexAppServerClient {
   }
 
   async startThread(request: ChatRequest): Promise<string> {
+    const cwd = request.cwd || process.cwd();
+    const permissions = codexPermissionParams(request.permissionMode, cwd);
     const response = await this.request("thread/start", {
       model: request.model || undefined,
-      cwd: request.cwd || process.cwd(),
-      approvalPolicy: "never",
-      sandbox: "read-only",
+      cwd,
+      approvalPolicy: permissions.approvalPolicy,
+      sandbox: permissions.threadSandbox,
       personality: "pragmatic",
       serviceName: "codingx"
     });
@@ -88,18 +135,14 @@ class CodexAppServerClient {
   }
 
   async startTurn(threadId: string, request: ChatRequest): Promise<void> {
+    const cwd = request.cwd || process.cwd();
+    const permissions = codexPermissionParams(request.permissionMode, cwd);
     await this.request("turn/start", {
       threadId,
       input: [{ type: "text", text: request.prompt, text_elements: [] }],
-      cwd: request.cwd || process.cwd(),
-      approvalPolicy: "never",
-      sandboxPolicy: {
-        type: "workspaceWrite",
-        writableRoots: [request.cwd || process.cwd()],
-        networkAccess: true,
-        excludeTmpdirEnvVar: false,
-        excludeSlashTmp: false
-      },
+      cwd,
+      approvalPolicy: permissions.approvalPolicy,
+      sandboxPolicy: permissions.sandboxPolicy,
       model: request.model || undefined,
       effort: request.effort === "max" ? "high" : request.effort || "medium",
       personality: "pragmatic"

@@ -1,7 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { ChatRequest, ChatResult } from "../../shared/agent.js";
+import type { AgentPermissionMode, ChatRequest, ChatResult } from "../../shared/agent.js";
 import type { AgentAdapter, ChunkEmitter } from "./types.js";
+
+function claudePermissionOptions(permissionMode: AgentPermissionMode | undefined) {
+  if (permissionMode === "full") {
+    return {
+      permissionMode: "bypassPermissions" as const,
+      allowDangerouslySkipPermissions: true
+    };
+  }
+
+  if (permissionMode === "auto") {
+    return {
+      permissionMode: "auto" as const
+    };
+  }
+
+  return {
+    permissionMode: "default" as const
+  };
+}
 
 function extractText(message: unknown): string {
   if (!message || typeof message !== "object") return "";
@@ -41,7 +60,7 @@ export class ClaudeAgentAdapter implements AgentAdapter {
           cwd: request.cwd || process.cwd(),
           model: request.model || undefined,
           effort: request.effort || "medium",
-          permissionMode: "default",
+          ...claudePermissionOptions(request.permissionMode),
           allowedTools: ["Read", "Grep", "Glob"],
           env: {
             ...process.env,
