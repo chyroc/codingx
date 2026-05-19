@@ -274,6 +274,7 @@ export function App() {
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
+  const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<SessionMenuAnchor | null>(null);
   const [renameSessionTarget, setRenameSessionTarget] = useState<LocalSession | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
@@ -555,6 +556,7 @@ export function App() {
 
   function closeFloatingMenus() {
     setSidebarMenuOpen(false);
+    setSessionSearchOpen(false);
     setSessionMenu(null);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
@@ -634,6 +636,10 @@ export function App() {
       case "previous-chat":
       case "previous-recent-chat":
         return selectAdjacentSession(-1);
+      case "search-chats":
+        closeFloatingMenus();
+        setSessionSearchOpen(true);
+        return true;
       case "open-folder":
         void addProjectDirectory();
         return true;
@@ -686,6 +692,7 @@ export function App() {
     if (session.cwd) setCwd(session.cwd);
     setDetailPanelOpen(false);
     setSidebarMenuOpen(false);
+    setSessionSearchOpen(false);
     setSessionMenu(null);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
@@ -705,6 +712,7 @@ export function App() {
     setPrompt("");
     setAttachments([]);
     setSidebarMenuOpen(false);
+    setSessionSearchOpen(false);
     setSessionMenu(null);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
@@ -753,6 +761,7 @@ export function App() {
       y: Math.max(8, Math.min(y, window.innerHeight - 360))
     });
     setSidebarMenuOpen(false);
+    setSessionSearchOpen(false);
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
@@ -1119,6 +1128,7 @@ export function App() {
           activeSessionKey={selectedSession ? sessionKey(selectedSession) : null}
           sessions={sessions}
           sessionsLoading={sessionsLoading}
+          sessionSearchOpen={sessionSearchOpen}
           sidebarResizing={sidebarResizing}
           sidebarMenuOpen={sidebarMenuOpen}
           sidebarWidth={sidebarWidth}
@@ -1127,6 +1137,16 @@ export function App() {
           onSessionPatch={(session, patch) => void updateLocalSessionState(session, patch)}
           onNewChat={startNewChat}
           onOpenSettings={openSettings}
+          onSessionSearchOpen={(open) => {
+            setSessionSearchOpen(open);
+            setSidebarMenuOpen(false);
+            setSessionMenu(null);
+            setProjectMenuOpen(false);
+            setModeMenuOpen(false);
+            setBranchMenuOpen(false);
+            setProviderMenuOpen(false);
+            setPermissionMenuOpen(false);
+          }}
           onSidebarCollapse={() => {
             setSidebarCollapsed(true);
             closeFloatingMenus();
@@ -1496,10 +1516,12 @@ function Sidebar({
   onSessionPatch,
   sessions,
   sessionsLoading,
+  sessionSearchOpen,
   sidebarResizing,
   sidebarMenuOpen,
   sidebarWidth,
   onOpenSettings,
+  onSessionSearchOpen,
   onNewChat,
   onSidebarCollapse,
   onSidebarMenuOpen,
@@ -1513,11 +1535,13 @@ function Sidebar({
   onSessionPatch: (session: LocalSession, patch: SessionStatePatch) => void;
   sessions: LocalSession[];
   sessionsLoading: boolean;
+  sessionSearchOpen: boolean;
   sidebarResizing: boolean;
   sidebarMenuOpen: boolean;
   sidebarWidth: number;
   onNewChat: () => void;
   onOpenSettings: () => void;
+  onSessionSearchOpen: (open: boolean) => void;
   onSidebarCollapse: () => void;
   onSidebarMenuOpen: () => void;
   onSidebarResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -1556,6 +1580,19 @@ function Sidebar({
     if (!sidebarMenuOpen) setActiveSubmenu(null);
   }, [sidebarMenuOpen]);
 
+  useEffect(() => {
+    if (!sessionSearchOpen) return;
+
+    const closeSearch = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".session-search-popover, .primary-nav-search")) return;
+      onSessionSearchOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeSearch, true);
+    return () => document.removeEventListener("pointerdown", closeSearch, true);
+  }, [onSessionSearchOpen, sessionSearchOpen]);
+
   return (
     <aside className="codex-sidebar" style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
       <div className="window-lights">
@@ -1570,7 +1607,7 @@ function Sidebar({
           <Edit3 size={18} />
           新对话
         </button>
-        <button type="button">
+        <button className={`primary-nav-search ${sessionSearchOpen ? "open" : ""}`} type="button" onClick={() => onSessionSearchOpen(!sessionSearchOpen)}>
           <Search size={18} />
           搜索
         </button>
@@ -1583,6 +1620,22 @@ function Sidebar({
           自动化
         </button>
       </nav>
+
+      {sessionSearchOpen ? (
+        <>
+          <div className="session-search-scrim" aria-hidden="true" />
+          <SessionSearchPopover
+            activeSessionKey={activeSessionKey}
+            sessions={sessions.filter((session) => !archivedSessionKeys.has(sessionKey(session)))}
+            sessionsLoading={sessionsLoading}
+            onClose={() => onSessionSearchOpen(false)}
+            onSelect={(session) => {
+              onSessionSearchOpen(false);
+              onConversationSelect(session);
+            }}
+          />
+        </>
+      ) : null}
 
       <section className="chat-list-block">
         {pinnedSessions.length > 0 ? (
@@ -1700,6 +1753,92 @@ function Sidebar({
         onPointerDown={onSidebarResizeStart}
       />
     </aside>
+  );
+}
+
+function SessionSearchPopover({
+  activeSessionKey,
+  sessions,
+  sessionsLoading,
+  onClose,
+  onSelect
+}: {
+  activeSessionKey: string | null;
+  sessions: LocalSession[];
+  sessionsLoading: boolean;
+  onClose: () => void;
+  onSelect: (session: LocalSession) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const normalizedQuery = query.trim().toLowerCase();
+  const recentSessions = useMemo(() => [...sessions].sort((left, right) => right.updatedAt - left.updatedAt), [sessions]);
+  const matchingSessions = useMemo(() => {
+    if (!normalizedQuery) return recentSessions.slice(0, 9);
+    return recentSessions.filter((session) => sessionMatchesSearch(session, normalizedQuery)).slice(0, 30);
+  }, [normalizedQuery, recentSessions]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  const selectFirstResult = () => {
+    const firstSession = matchingSessions[0];
+    if (firstSession) onSelect(firstSession);
+  };
+
+  return (
+    <div className="session-search-popover" role="dialog" aria-label="搜索对话">
+      <label className="session-search-input-wrap">
+        <Search size={16} />
+        <input
+          ref={inputRef}
+          aria-label="搜索对话"
+          placeholder="搜索对话"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              onClose();
+            }
+            if (event.metaKey && /^[1-9]$/.test(event.key)) {
+              event.preventDefault();
+              const indexedSession = matchingSessions[Number(event.key) - 1];
+              if (indexedSession) onSelect(indexedSession);
+            }
+            if (event.key === "Enter") {
+              event.preventDefault();
+              selectFirstResult();
+            }
+          }}
+        />
+      </label>
+      <div className="session-search-heading">{normalizedQuery ? "搜索结果" : "近期对话"}</div>
+      <div className="session-search-results">
+        {sessionsLoading ? <p className="session-search-empty">正在读取本地对话...</p> : null}
+        {!sessionsLoading && matchingSessions.length === 0 ? <p className="session-search-empty">{normalizedQuery ? "未找到匹配的对话" : "未找到本地对话"}</p> : null}
+        {matchingSessions.map((session, index) => (
+          <button
+            className={`session-search-row ${sessionKey(session) === activeSessionKey ? "active" : ""} ${index === 0 ? "focused" : ""}`}
+            key={`${session.provider}:${session.id}`}
+            title={`${sessionTitle(session)} · ${session.cwd}`}
+            type="button"
+            onClick={() => onSelect(session)}
+          >
+            <span className="session-search-state" aria-label={sessionStatusText(session)}>
+              {session.running ? <span className="conversation-status-spinner" /> : session.unread ? <span className="conversation-unread-dot" /> : <Circle size={13} />}
+            </span>
+            <span className="session-search-copy">
+              <span className="session-search-title">{sessionTitle(session)}</span>
+            </span>
+            <span className="session-search-project">{sessionProjectName(session)}</span>
+            {index < 9 ? <span className="session-search-shortcut">{`⌘${index + 1}`}</span> : <span />}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -3065,6 +3204,30 @@ function sameSession(left: LocalSession, right: LocalSession): boolean {
 
 function sessionProjectName(session: LocalSession): string {
   return session.cwd.split("/").filter(Boolean).at(-1) || "未使用项目";
+}
+
+function sessionStatusText(session: LocalSession): string {
+  if (session.running) return "运行中";
+  if (session.unread) return "未读";
+  if (session.archived) return "已归档";
+  if (session.pinned) return "置顶";
+  return session.provider === "codex" ? "Codex" : "Claude";
+}
+
+function sessionMatchesSearch(session: LocalSession, query: string): boolean {
+  const searchable = [
+    sessionTitle(session),
+    sessionProjectName(session),
+    session.cwd,
+    session.preview,
+    sessionStatusText(session),
+    session.provider
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  return query.split(/\s+/).every((part) => searchable.includes(part));
 }
 
 function sessionSortValue(session: LocalSession, sortMode: SidebarSortMode): number {
