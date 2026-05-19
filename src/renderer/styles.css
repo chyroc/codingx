@@ -75,15 +75,56 @@ button {
   background: #ffffff;
 }
 
+.codex-shell.resizing-sidebar,
+.codex-shell.resizing-sidebar * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
 .codex-sidebar {
+  position: relative;
   display: flex;
   flex: 0 0 348px;
   flex-direction: column;
   height: 100vh;
+  min-width: 260px;
+  max-width: 520px;
   padding: 18px 10px 16px;
   border-right: 1px solid var(--sidebar-line);
   background: var(--sidebar);
   -webkit-app-region: drag;
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  z-index: 45;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+}
+
+.sidebar-resize-handle::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  content: "";
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle:focus-visible::after,
+.sidebar-resize-handle.resizing::after {
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.sidebar-resize-handle:focus-visible {
+  outline: none;
 }
 
 .codex-sidebar button,
@@ -198,7 +239,7 @@ button {
 
 .conversation-menu-popover {
   top: 46px;
-  left: 289px;
+  right: -206px;
   width: 261px;
 }
 

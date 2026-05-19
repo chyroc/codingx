@@ -1,4 +1,4 @@
-import { memo, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDown,
@@ -66,6 +66,22 @@ type LiveActivity = {
   updatedAt: number;
 };
 
+const SIDEBAR_WIDTH_STORAGE_KEY = "codingx:sidebar-width";
+const SIDEBAR_DEFAULT_WIDTH = 348;
+const SIDEBAR_MIN_WIDTH = 260;
+const SIDEBAR_MAX_WIDTH = 520;
+
+function clampSidebarWidth(width: number): number {
+  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)));
+}
+
+function readStoredSidebarWidth(): number {
+  if (typeof window === "undefined") return SIDEBAR_DEFAULT_WIDTH;
+
+  const storedWidth = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+  return Number.isFinite(storedWidth) ? clampSidebarWidth(storedWidth) : SIDEBAR_DEFAULT_WIDTH;
+}
+
 const effortOptions: Array<{ value: "low" | "medium" | "high" | "max"; label: string }> = [
   { value: "low", label: "低" },
   { value: "medium", label: "中" },
@@ -123,6 +139,8 @@ export function App() {
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [conversationMenuOpen, setConversationMenuOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
+  const [sidebarResizing, setSidebarResizing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sessions, setSessions] = useState<LocalSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
@@ -143,6 +161,10 @@ export function App() {
   const activeProvider = providerCopy[provider];
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
   const projectOptions = useMemo(() => ensureCurrentProject(projects, cwd), [cwd, projects]);
+
+  useEffect(() => {
+    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
+  }, [sidebarWidth]);
 
   useEffect(() => {
     let active = true;
@@ -528,14 +550,40 @@ export function App() {
     }
   }
 
+  function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startX = event.clientX;
+    const startWidth = sidebarWidth;
+    setSidebarResizing(true);
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      setSidebarWidth(clampSidebarWidth(startWidth + moveEvent.clientX - startX));
+    };
+
+    const stopResize = () => {
+      setSidebarResizing(false);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", stopResize);
+      window.removeEventListener("pointercancel", stopResize);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+  }
+
   return (
-    <main className="codex-shell">
+    <main className={`codex-shell ${sidebarResizing ? "resizing-sidebar" : ""}`}>
       <Sidebar
         activeSessionId={selectedSession?.id ?? null}
         conversationMenuOpen={conversationMenuOpen}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
+        sidebarResizing={sidebarResizing}
         sidebarMenuOpen={sidebarMenuOpen}
+        sidebarWidth={sidebarWidth}
         onConversationMenuOpen={() => {
           setConversationMenuOpen(!conversationMenuOpen);
           setSidebarMenuOpen(false);
@@ -548,6 +596,7 @@ export function App() {
         onConversationSelect={selectSession}
         onNewChat={startNewChat}
         onOpenSettings={openSettings}
+        onSidebarResizeStart={startSidebarResize}
         onSidebarMenuOpen={() => {
           setSidebarMenuOpen(!sidebarMenuOpen);
           setConversationMenuOpen(false);
@@ -557,6 +606,8 @@ export function App() {
           setProviderMenuOpen(false);
           setPermissionMenuOpen(false);
         }}
+        onSidebarWidthDelta={(delta) => setSidebarWidth((width) => clampSidebarWidth(width + delta))}
+        onSidebarWidthSet={(width) => setSidebarWidth(clampSidebarWidth(width))}
       />
 
       <section className="workspace">
@@ -856,22 +907,32 @@ function Sidebar({
   onConversationSelect,
   sessions,
   sessionsLoading,
+  sidebarResizing,
   sidebarMenuOpen,
+  sidebarWidth,
   onConversationMenuOpen,
   onOpenSettings,
   onNewChat,
-  onSidebarMenuOpen
+  onSidebarMenuOpen,
+  onSidebarResizeStart,
+  onSidebarWidthDelta,
+  onSidebarWidthSet
 }: {
   activeSessionId: string | null;
   conversationMenuOpen: boolean;
   onConversationSelect: (session: LocalSession) => void;
   sessions: LocalSession[];
   sessionsLoading: boolean;
+  sidebarResizing: boolean;
   sidebarMenuOpen: boolean;
+  sidebarWidth: number;
   onConversationMenuOpen: () => void;
   onNewChat: () => void;
   onOpenSettings: () => void;
   onSidebarMenuOpen: () => void;
+  onSidebarResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  onSidebarWidthDelta: (delta: number) => void;
+  onSidebarWidthSet: (width: number) => void;
 }) {
   const [visibleSessionCount, setVisibleSessionCount] = useState(10);
   const [activeSubmenu, setActiveSubmenu] = useState<SidebarSubmenu>(null);
@@ -895,7 +956,7 @@ function Sidebar({
   }, [sidebarMenuOpen]);
 
   return (
-    <aside className="codex-sidebar">
+    <aside className="codex-sidebar" style={{ width: sidebarWidth, flexBasis: sidebarWidth }}>
       <div className="window-lights" aria-hidden="true">
         <PanelLeft size={15} />
         <span className="history-arrows">←</span>
@@ -1000,6 +1061,32 @@ function Sidebar({
         </button>
         <Smartphone size={17} />
       </div>
+      <div
+        aria-label="调整侧边栏宽度"
+        aria-orientation="vertical"
+        aria-valuemax={SIDEBAR_MAX_WIDTH}
+        aria-valuemin={SIDEBAR_MIN_WIDTH}
+        aria-valuenow={sidebarWidth}
+        className={`sidebar-resize-handle ${sidebarResizing ? "resizing" : ""}`}
+        role="separator"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            onSidebarWidthDelta(-12);
+          } else if (event.key === "ArrowRight") {
+            event.preventDefault();
+            onSidebarWidthDelta(12);
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            onSidebarWidthSet(SIDEBAR_MIN_WIDTH);
+          } else if (event.key === "End") {
+            event.preventDefault();
+            onSidebarWidthSet(SIDEBAR_MAX_WIDTH);
+          }
+        }}
+        onPointerDown={onSidebarResizeStart}
+      />
     </aside>
   );
 }
