@@ -28,7 +28,6 @@ import {
   MoreHorizontal,
   PanelLeft,
   Pin,
-  Play,
   Plus,
   Search,
   Settings,
@@ -1844,9 +1843,6 @@ function TopBar({
     <header className="topbar">
       <div className="topbar-title" />
       <div className="topbar-actions">
-        <button className="icon-button subtle" aria-label="Run" type="button">
-          <Play size={16} />
-        </button>
         <button className="model-switch" type="button" onClick={() => onProviderChange(provider === "codex" ? "claude" : "codex")}>
           <span className="model-glyph">
             <Code2 size={14} />
