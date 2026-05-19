@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { access, mkdir, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { AgentSettings, BranchInfo, ChatAttachment, ChatAttachmentSource, ChatChunk, ChatRequest, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "../shared/agent.js";
+import type { AgentSettings, BranchInfo, ChatAttachment, ChatAttachmentSource, ChatChunk, ChatRequest, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
 import { findLocalSessionFile, loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
@@ -127,6 +127,10 @@ function registerIpcHandlers(): void {
     }
 
     return false;
+  });
+
+  ipcMain.handle("paths:open", async (_event, request: OpenPathRequest): Promise<boolean> => {
+    return openPathWithTarget(request);
   });
 
   ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {
@@ -255,6 +259,81 @@ async function hasNodePackage(packageName: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+async function openPathWithTarget(request: OpenPathRequest): Promise<boolean> {
+  const targetPath = resolveOpenPath(request.path, request.cwd);
+
+  if (request.appId === "finder") {
+    if (await isDirectory(targetPath)) {
+      return (await shell.openPath(targetPath)) === "";
+    }
+    shell.showItemInFolder(targetPath);
+    return true;
+  }
+
+  if (request.appId === "vscode" && request.line) {
+    await shell.openExternal(vscodeFileUri(targetPath, request.line, request.column));
+    return true;
+  }
+
+  if (request.appId === "xcode" && request.line && !(await isDirectory(targetPath))) {
+    try {
+      await execFileAsync("xed", ["-l", String(request.line), targetPath], { timeout: 5000 });
+      return true;
+    } catch {
+      // Fall through to the app-based opener when xed is unavailable.
+    }
+  }
+
+  const appName = openTargetApplicationName(request.appId);
+  if (!appName) return false;
+  await execFileAsync("open", ["-a", appName, targetPath], { timeout: 5000 });
+  return true;
+}
+
+function resolveOpenPath(targetPath: string, cwd?: string): string {
+  if (isAbsolute(targetPath)) return targetPath;
+  return resolve(cwd || process.cwd(), targetPath);
+}
+
+async function isDirectory(targetPath: string): Promise<boolean> {
+  try {
+    return (await stat(targetPath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function vscodeFileUri(targetPath: string, line: number, column?: number): string {
+  const encodedPath = targetPath.split("/").map(encodeURIComponent).join("/");
+  const location = `${Math.max(1, Math.floor(line))}${column ? `:${Math.max(1, Math.floor(column))}` : ""}`;
+  return `vscode://file${encodedPath}:${location}`;
+}
+
+function openTargetApplicationName(appId: OpenPathRequest["appId"]): string | null {
+  switch (appId) {
+    case "vscode":
+      return "Visual Studio Code";
+    case "sublime":
+      return "Sublime Text";
+    case "zed":
+      return "Zed";
+    case "terminal":
+      return "Terminal";
+    case "iterm2":
+      return "iTerm";
+    case "ghostty":
+      return "Ghostty";
+    case "xcode":
+      return "Xcode";
+    case "goland":
+      return "GoLand";
+    case "rustrover":
+      return "RustRover";
+    case "finder":
+      return null;
   }
 }
 

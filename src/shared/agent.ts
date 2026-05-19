@@ -1,5 +1,15 @@
 export type ProviderId = "claude" | "codex";
 
+export type OpenTargetAppId = "vscode" | "sublime" | "zed" | "finder" | "terminal" | "iterm2" | "ghostty" | "xcode" | "goland" | "rustrover";
+
+export type OpenPathRequest = {
+  appId: OpenTargetAppId;
+  path: string;
+  cwd?: string;
+  line?: number;
+  column?: number;
+};
+
 export type AgentPermissionMode = "default" | "auto" | "full";
 
 export type AgentRunMode = "local" | "worktree";

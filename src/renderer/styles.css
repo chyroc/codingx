@@ -778,6 +778,62 @@ button {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
+.model-switch.open-target-switch {
+  position: relative;
+  min-width: 61px;
+}
+
+.model-switch.open-target-switch.active {
+  background: #f0f1f2;
+  color: #202124;
+}
+
+.open-target-menu {
+  top: 44px;
+  right: 126px;
+  width: 196px;
+}
+
+.open-target-badge {
+  display: grid;
+  width: 19px;
+  height: 19px;
+  place-items: center;
+  border-radius: 5px;
+  background: #202326;
+  color: #fff;
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.open-target-badge.blue,
+.open-target-badge.sky {
+  background: #2f8cff;
+}
+
+.open-target-badge.amber {
+  background: #f6a21a;
+}
+
+.open-target-badge.dark,
+.open-target-badge.terminal {
+  background: #2c3034;
+}
+
+.open-target-badge.indigo {
+  background: #5965d8;
+}
+
+.open-target-badge.green {
+  background: #20a574;
+}
+
+.open-target-badge.orange {
+  background: #e96d2f;
+}
+
 .model-glyph {
   display: grid;
   width: 19px;
@@ -1613,6 +1669,53 @@ button {
   color: #303438;
   font-size: 13px;
   line-height: 1.54;
+}
+
+.file-change-list {
+  display: grid;
+  gap: 5px;
+  margin: 7px 0 8px;
+  max-width: min(420px, 100%);
+}
+
+.tool-trace-body .file-change-list {
+  margin-top: 0;
+}
+
+.file-change-list button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 28px;
+  gap: 8px;
+  padding: 0 8px;
+  border: 1px solid #e6e8ea;
+  border-radius: 8px;
+  background: #fbfbfc;
+  color: #303438;
+  font-size: 13px;
+  text-align: left;
+}
+
+.file-change-list button:hover {
+  border-color: #d9dcdf;
+  background: #f3f5f6;
+}
+
+.file-change-icon {
+  display: inline-flex;
+  color: #8e949a;
+}
+
+.file-change-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-change-list small {
+  color: #92989e;
+  font-size: 12px;
 }
 
 .tool-trace-body-text p,

@@ -1,4 +1,4 @@
-import type { AgentSettings, BranchInfo, ChatAttachment, ChatChunk, ChatRequest, ChatResult, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent";
+import type { AgentSettings, BranchInfo, ChatAttachment, ChatChunk, ChatRequest, ChatResult, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent";
 
 declare global {
   interface Window {
@@ -19,6 +19,7 @@ declare global {
       loadSessionTranscript?(sessionId: string, provider: ProviderId): Promise<SessionTranscript | null>;
       updateSessionState?(sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]>;
       openSessionInFinder?(sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean>;
+      openPath?(request: OpenPathRequest): Promise<boolean>;
       onChatChunk(callback: (chunk: ChatChunk) => void): () => void;
     };
   }

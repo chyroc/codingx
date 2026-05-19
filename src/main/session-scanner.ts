@@ -269,11 +269,12 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
 
     if (isCodexToolStart(payload)) {
       const turn = ensureTurn();
+      const input = trimLong(stringifyUnknown(payload.arguments ?? payload.action ?? payload.query ?? payload.input), 6000);
       turn.items.push({
         id: payload.call_id || payload.id || `${turn.id}-item-${itemIndex++}`,
-        kind: toolKind(payload.name || payload.type),
+        kind: toolKind(payload.name || payload.type, input),
         title: toolTitle(payload.name || payload.type),
-        input: trimLong(stringifyUnknown(payload.arguments ?? payload.action ?? payload.query ?? payload.input), 6000),
+        input,
         status: "running",
         toolName: payload.name || payload.type,
         callId: payload.call_id || payload.id,
@@ -473,11 +474,12 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
         }
 
         if (block.type === "tool_use") {
+          const input = trimLong(stringifyUnknown(block.input), 6000);
           turn.items.push({
             id: block.id || `${turn.id}-item-${itemIndex++}`,
-            kind: toolKind(block.name),
+            kind: toolKind(block.name, input),
             title: toolTitle(block.name),
-            input: trimLong(stringifyUnknown(block.input), 6000),
+            input,
             status: "running",
             toolName: block.name,
             callId: block.id,
@@ -703,8 +705,10 @@ function attachToolOutput(turn: SessionTurn, callId: string | undefined, output:
   });
 }
 
-function toolKind(name: string | undefined): SessionItem["kind"] {
+function toolKind(name: string | undefined, input?: string): SessionItem["kind"] {
   const normalized = (name || "").toLowerCase();
+  const normalizedInput = (input || "").toLowerCase();
+  if (normalizedInput.includes("apply_patch") || normalizedInput.includes("*** update file:") || normalizedInput.includes("*** add file:") || normalizedInput.includes("*** delete file:")) return "file_change";
   if (normalized.includes("apply_patch") || normalized.includes("patch")) return "file_change";
   if (normalized.includes("exec") || normalized.includes("bash") || normalized.includes("terminal") || normalized.includes("command") || normalized.includes("stdin")) return "command";
   if (normalized.includes("agent") || normalized.includes("task")) return "subagent";

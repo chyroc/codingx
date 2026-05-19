@@ -29,6 +29,7 @@ import {
   MoreHorizontal,
   PanelLeft,
   Pin,
+  Play,
   Plus,
   Search,
   Settings,
@@ -40,7 +41,7 @@ import {
   X,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, OpenTargetAppId, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -74,6 +75,17 @@ type LiveActivity = {
   text: string;
   updatedAt: number;
 };
+type OpenTargetOption = {
+  value: OpenTargetAppId;
+  label: string;
+  iconLabel: string;
+  tone: string;
+};
+type OpenableFile = {
+  path: string;
+  line?: number;
+  column?: number;
+};
 type SessionMenuAnchor = {
   session: LocalSession;
   x: number;
@@ -81,6 +93,7 @@ type SessionMenuAnchor = {
 };
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "codingx:sidebar-width";
+const OPEN_TARGET_STORAGE_KEY = "codingx:open-target-app";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "codingx:sidebar-collapsed";
 const SIDEBAR_DEFAULT_WIDTH = 348;
 const SIDEBAR_MIN_WIDTH = 260;
@@ -179,6 +192,19 @@ const runModeOptions: Array<{ value: AgentRunMode; label: string; icon: ReactNod
   { value: "worktree", label: "新工作树", icon: <CornerUpRight size={16} /> }
 ];
 
+const openTargetOptions: OpenTargetOption[] = [
+  { value: "vscode", label: "VS Code", iconLabel: "VS", tone: "blue" },
+  { value: "sublime", label: "Sublime Text", iconLabel: "S", tone: "amber" },
+  { value: "zed", label: "Zed", iconLabel: "Z", tone: "dark" },
+  { value: "finder", label: "Finder", iconLabel: "F", tone: "sky" },
+  { value: "terminal", label: "Terminal", iconLabel: ">_", tone: "terminal" },
+  { value: "iterm2", label: "iTerm2", iconLabel: "i2", tone: "terminal" },
+  { value: "ghostty", label: "Ghostty", iconLabel: "G", tone: "indigo" },
+  { value: "xcode", label: "Xcode", iconLabel: "X", tone: "blue" },
+  { value: "goland", label: "GoLand", iconLabel: "Go", tone: "green" },
+  { value: "rustrover", label: "RustRover", iconLabel: "RR", tone: "orange" }
+];
+
 const defaultAgentSettings: AgentSettings = {
   env: {
     claude: [],
@@ -268,6 +294,7 @@ export function App() {
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
   const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>("full");
   const [runMode, setRunMode] = useState<AgentRunMode>("local");
+  const [openTargetApp, setOpenTargetApp] = useState<OpenTargetAppId>(readStoredOpenTargetApp);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
@@ -312,6 +339,10 @@ export function App() {
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
   }, [sidebarWidth]);
+
+  useEffect(() => {
+    window.localStorage.setItem(OPEN_TARGET_STORAGE_KEY, openTargetApp);
+  }, [openTargetApp]);
 
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(sidebarCollapsed));
@@ -563,6 +594,15 @@ export function App() {
     setBranchMenuOpen(false);
     setProviderMenuOpen(false);
     setPermissionMenuOpen(false);
+  }
+
+  function openPath(request: Omit<OpenPathRequest, "appId">, appId = openTargetApp) {
+    void window.codingx?.openPath?.({ ...request, appId });
+  }
+
+  function selectOpenTargetApp(appId: OpenTargetAppId) {
+    setOpenTargetApp(appId);
+    openPath({ path: cwd }, appId);
   }
 
   function openSettings(section: SettingsSectionKey = "general") {
@@ -904,6 +944,7 @@ export function App() {
       <main className="codex-shell settings-only-shell">
         <SettingsView
           activeSection={settingsSection}
+          openTargetApp={openTargetApp}
           settings={agentSettings}
           onBack={() => setSettingsOpen(false)}
           onSectionChange={setSettingsSection}
@@ -1170,10 +1211,11 @@ export function App() {
         {sidebarCollapsed ? null : (
           <TopBar
             detailsOpen={detailPanelOpen}
-            provider={provider}
+            openTargetApp={openTargetApp}
+            projectPath={cwd}
             sidebarCollapsed={sidebarCollapsed}
             onDetailsToggle={() => setDetailPanelOpen((open) => !open)}
-            onProviderChange={setProvider}
+            onOpenTargetSelect={selectOpenTargetApp}
             onSidebarToggle={() => {
               setSidebarCollapsed(true);
               closeFloatingMenus();
@@ -1277,7 +1319,9 @@ export function App() {
                 transcriptLoading={transcriptLoading}
                 liveActivity={liveActivity}
                 liveMessages={messages}
+                openTargetApp={openTargetApp}
                 selectedSession={selectedSession}
+                onOpenFile={(file) => openPath({ ...file, cwd: selectedTranscript?.cwd || selectedSession.cwd || cwd })}
                 onSessionMenuOpen={openSessionMenuFromButton}
               />
             ) : messages.length === 0 ? (
@@ -2144,29 +2188,70 @@ function RenameSessionDialog({
 
 function TopBar({
   detailsOpen,
-  provider,
   onDetailsToggle,
-  onProviderChange,
+  onOpenTargetSelect,
+  openTargetApp,
+  projectPath,
   onSidebarToggle,
   sidebarCollapsed
 }: {
   detailsOpen: boolean;
-  provider: ProviderId;
   onDetailsToggle: () => void;
-  onProviderChange: (provider: ProviderId) => void;
+  onOpenTargetSelect: (appId: OpenTargetAppId) => void;
+  openTargetApp: OpenTargetAppId;
+  projectPath: string;
   onSidebarToggle: () => void;
   sidebarCollapsed: boolean;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const selectedTarget = openTargetOptions.find((option) => option.value === openTargetApp) ?? openTargetOptions[0];
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const closeMenu = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".open-target-switch, .open-target-menu")) return;
+      setMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeMenu, true);
+    return () => document.removeEventListener("pointerdown", closeMenu, true);
+  }, [menuOpen]);
+
   return (
     <header className="topbar">
       <div className="topbar-title" />
       <div className="topbar-actions">
-        <button className="model-switch" type="button" onClick={() => onProviderChange(provider === "codex" ? "claude" : "codex")}>
-          <span className="model-glyph">
-            <Code2 size={14} />
-          </span>
+        <button className="icon-button subtle" aria-label="Run" type="button">
+          <Play size={16} />
+        </button>
+        <button
+          className={`model-switch open-target-switch ${menuOpen ? "active" : ""}`}
+          type="button"
+          title={`在 ${selectedTarget.label} 中打开 ${projectPath}`}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          <OpenTargetBadge option={selectedTarget} />
           <ChevronDown size={14} />
         </button>
+        {menuOpen ? (
+          <div className="sidebar-popover open-target-menu">
+            {openTargetOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenTargetSelect(option.value);
+                }}
+              >
+                <OpenTargetBadge option={option} />
+                <span>{option.label}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <button className="icon-button" aria-label="Terminal" type="button">
           <TerminalSquare size={16} />
         </button>
@@ -2184,6 +2269,10 @@ function TopBar({
       </div>
     </header>
   );
+}
+
+function OpenTargetBadge({ option }: { option: OpenTargetOption }) {
+  return <span className={`open-target-badge ${option.tone}`}>{option.iconLabel}</span>;
 }
 
 function Composer({
@@ -2797,7 +2886,9 @@ function ChatDetailView({
   transcriptLoading,
   liveActivity,
   liveMessages,
+  openTargetApp,
   selectedSession,
+  onOpenFile,
   onSessionMenuOpen
 }: {
   activeProvider: { name: string; subtitle: string; model: string };
@@ -2853,7 +2944,9 @@ function ChatDetailView({
   transcriptLoading: boolean;
   liveActivity: LiveActivity | null;
   liveMessages: AgentMessage[];
+  openTargetApp: OpenTargetAppId;
   selectedSession: LocalSession | null;
+  onOpenFile: (file: OpenableFile) => void;
   onSessionMenuOpen: (session: LocalSession, event: ReactMouseEvent<HTMLElement>) => void;
 }) {
   const displayTitle = cleanSessionTitle(transcript?.title || title);
@@ -2919,7 +3012,7 @@ function ChatDetailView({
         {transcriptLoading ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
         {!transcriptLoading && turns.length === 0 ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
         {turns.map((turn) => (
-          <SessionTurnView key={turn.id} turn={turn} />
+          <SessionTurnView key={turn.id} openTargetApp={openTargetApp} onOpenFile={onOpenFile} turn={turn} />
         ))}
         {liveMessages.length > 0 ? (
           <section className="detail-live-messages">
@@ -3016,7 +3109,7 @@ function LiveRunActivity({ activity }: { activity: LiveActivity }) {
   );
 }
 
-const SessionTurnView = memo(function SessionTurnView({ turn }: { turn: SessionTurn }) {
+const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFile, turn }: { openTargetApp: OpenTargetAppId; onOpenFile: (file: OpenableFile) => void; turn: SessionTurn }) {
   const toolItems = turn.items.filter((item) => item.kind !== "assistant");
   const finalAnswer = turn.finalAnswer || turn.items.find((item) => item.kind === "assistant")?.text || "";
   const completed = turn.status === "completed" && Boolean(finalAnswer);
@@ -3044,7 +3137,7 @@ const SessionTurnView = memo(function SessionTurnView({ turn }: { turn: SessionT
           {toolsOpen ? (
             <div className="tool-stack">
               {toolItems.map((item) => (
-                <ToolTraceItem key={item.id} item={item} />
+                <ToolTraceItem key={item.id} item={item} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
               ))}
             </div>
           ) : null}
@@ -3068,8 +3161,9 @@ const SessionTurnView = memo(function SessionTurnView({ turn }: { turn: SessionT
   );
 });
 
-const ToolTraceItem = memo(function ToolTraceItem({ item }: { item: SessionItem }) {
+const ToolTraceItem = memo(function ToolTraceItem({ item, onOpenFile, openTargetApp }: { item: SessionItem; onOpenFile: (file: OpenableFile) => void; openTargetApp: OpenTargetAppId }) {
   const hasBody = Boolean(item.text || item.input || item.output);
+  const fileEntries = extractOpenableFiles(item);
   const isNarration = (item.kind === "reasoning" || item.kind === "system") && item.text && !item.input && !item.output;
   const timestamp = formatClockTime(item.timestamp);
 
@@ -3093,6 +3187,17 @@ const ToolTraceItem = memo(function ToolTraceItem({ item }: { item: SessionItem 
     </>
   );
 
+  if (!hasBody && fileEntries.length === 0) {
+    return (
+      <div className={`tool-trace-item tool-trace-static ${item.status === "failed" ? "failed" : ""}`}>
+        <div className="tool-trace-summary">
+          {line}
+          <span className="tool-trace-spacer" />
+        </div>
+      </div>
+    );
+  }
+
   if (!hasBody) {
     return (
       <div className={`tool-trace-item tool-trace-static ${item.status === "failed" ? "failed" : ""}`}>
@@ -3100,6 +3205,7 @@ const ToolTraceItem = memo(function ToolTraceItem({ item }: { item: SessionItem 
           {line}
           <span className="tool-trace-spacer" />
         </div>
+        <FileChangeList files={fileEntries} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
       </div>
     );
   }
@@ -3111,6 +3217,7 @@ const ToolTraceItem = memo(function ToolTraceItem({ item }: { item: SessionItem 
         <ChevronDown size={14} />
       </summary>
       <div className="tool-trace-body">
+        <FileChangeList files={fileEntries} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
         {item.text ? <div className="tool-trace-body-text">{formatAnswerText(item.text)}</div> : null}
         {item.input ? (
           <pre>
@@ -3128,6 +3235,23 @@ const ToolTraceItem = memo(function ToolTraceItem({ item }: { item: SessionItem 
     </details>
   );
 });
+
+function FileChangeList({ files, onOpenFile, openTargetApp }: { files: OpenableFile[]; onOpenFile: (file: OpenableFile) => void; openTargetApp: OpenTargetAppId }) {
+  if (files.length === 0) return null;
+  const selectedTarget = openTargetOptions.find((option) => option.value === openTargetApp) ?? openTargetOptions[0];
+
+  return (
+    <div className="file-change-list">
+      {files.map((file) => (
+        <button key={`${file.path}:${file.line || 0}:${file.column || 0}`} type="button" title={`在 ${selectedTarget.label} 中打开 ${file.path}`} onClick={() => onOpenFile(file)}>
+          <span className="file-change-icon"><Code2 size={14} /></span>
+          <span className="file-change-name">{shortFileLabel(file.path)}</span>
+          {file.line ? <small>{file.line}</small> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function SessionSidePanel({ transcript }: { transcript: SessionTranscript | null }) {
   const turns = transcript?.turns ?? [];
@@ -3328,6 +3452,59 @@ function startCaseSkillName(name: string): string {
 
 function copyToClipboard(text: string) {
   void navigator.clipboard?.writeText(text);
+}
+
+function readStoredOpenTargetApp(): OpenTargetAppId {
+  if (typeof window === "undefined") return "zed";
+  const stored = window.localStorage.getItem(OPEN_TARGET_STORAGE_KEY);
+  return isOpenTargetAppId(stored) ? stored : "zed";
+}
+
+function isOpenTargetAppId(value: unknown): value is OpenTargetAppId {
+  return typeof value === "string" && openTargetOptions.some((option) => option.value === value);
+}
+
+function extractOpenableFiles(item: SessionItem): OpenableFile[] {
+  const files = new Map<string, OpenableFile>();
+  const text = [item.title, item.toolName, item.text, item.input, item.output].filter(Boolean).join("\n");
+
+  const addFile = (rawPath: string, line?: number, column?: number) => {
+    const cleanPath = cleanOpenablePath(rawPath);
+    if (!cleanPath) return;
+    const existing = files.get(cleanPath);
+    if (existing?.line) return;
+    files.set(cleanPath, { path: cleanPath, line, column });
+  };
+
+  const metadata = item.metadata || {};
+  for (const key of ["path", "file", "filePath", "filepath"]) {
+    const value = metadata[key];
+    if (typeof value === "string") addFile(value);
+  }
+
+  for (const match of text.matchAll(/^\*\*\*\s+(?:Add|Update|Delete) File:\s+(.+)$/gm)) {
+    addFile(match[1]);
+  }
+
+  for (const match of text.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) {
+    addFile(match[2] || match[1]);
+  }
+
+  for (const match of text.matchAll(/(?:^|[\s"'`(])((?:~|\.{1,2}|\/)?[A-Za-z0-9_@.+\-/]+\.[A-Za-z0-9]+):(\d+)(?::(\d+))?/gm)) {
+    addFile(match[1], Number(match[2]), match[3] ? Number(match[3]) : undefined);
+  }
+
+  return [...files.values()];
+}
+
+function cleanOpenablePath(rawPath: string): string {
+  const path = rawPath.trim().replace(/^['"`]+|['"`,]+$/g, "").replace(/^[ab]\//, "");
+  if (!path || path === "/dev/null" || /^https?:\/\//i.test(path)) return "";
+  return path;
+}
+
+function shortFileLabel(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 }
 
 function formatClockTime(timestamp?: number): string {
@@ -3550,12 +3727,14 @@ function isEditableShortcutTarget(target: Element | null, shortcut = ""): boolea
 
 function SettingsView({
   activeSection,
+  openTargetApp,
   settings,
   onBack,
   onSectionChange,
   onSettingsChange
 }: {
   activeSection: SettingsSectionKey;
+  openTargetApp: OpenTargetAppId;
   settings: AgentSettings;
   onBack: () => void;
   onSectionChange: (section: SettingsSectionKey) => void;
@@ -3594,7 +3773,7 @@ function SettingsView({
       </aside>
 
       <section className="settings-content">
-        {activeSection === "general" ? <GeneralSettings /> : null}
+        {activeSection === "general" ? <GeneralSettings openTargetApp={openTargetApp} /> : null}
         {activeSection === "shortcuts" ? <ShortcutSettings settings={settings} onSettingsChange={onSettingsChange} /> : null}
         {activeSection === "environment" ? <EnvironmentSettings initialSettings={settings} onSettingsChange={onSettingsChange} /> : null}
         {activeSection !== "general" && activeSection !== "shortcuts" && activeSection !== "environment" ? <PlaceholderSettings title={currentLabel} /> : null}
@@ -3603,7 +3782,9 @@ function SettingsView({
   );
 }
 
-function GeneralSettings() {
+function GeneralSettings({ openTargetApp }: { openTargetApp: OpenTargetAppId }) {
+  const openTargetLabel = openTargetOptions.find((option) => option.value === openTargetApp)?.label ?? "Zed";
+
   return (
     <>
       <h2>常规</h2>
@@ -3639,7 +3820,7 @@ function GeneralSettings() {
 
       <section className="settings-group">
         <h3>常规</h3>
-        <SettingRow title="默认打开目标" description="默认打开文件和文件夹的位置" value="Zed" />
+        <SettingRow title="默认打开目标" description="默认打开文件和文件夹的位置" value={openTargetLabel} />
         <SettingRow title="语言" description="应用 UI 语言" value="自动检测" />
         <SettingRow title="在菜单栏中显示" description="关闭主窗口后，仍在 macOS 菜单栏中保留 Codex" enabled />
         <SettingRow title="运行时防止系统休眠" description="在 Codex 运行对话时，让电脑保持唤醒状态" enabled />
