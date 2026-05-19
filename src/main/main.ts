@@ -9,6 +9,7 @@ import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
 import { loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
 import { providerEnvFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
+import { resolveAgentWorkdir } from "./worktree.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -64,8 +65,9 @@ ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
   const adapter = getAgentAdapter(request.provider);
   const settings = await readAgentSettings();
   const providerEnv = providerEnvFromSettings(settings, request.provider);
+  const runnableRequest = await resolveAgentWorkdir(request);
   const emit = (chunk: ChatChunk) => event.sender.send("agent:chunk", chunk);
-  return adapter.run({ ...request, env: providerEnv }, emit);
+  return adapter.run({ ...runnableRequest, env: providerEnv }, emit);
 });
 
 ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
