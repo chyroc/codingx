@@ -4,10 +4,11 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "../shared/agent.js";
+import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
-import { loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
+import { findLocalSessionFile, loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
+import { updateSessionState } from "./session-state-store.js";
 import { providerEnvFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
 import { resolveAgentWorkdir } from "./worktree.js";
 
@@ -81,6 +82,26 @@ ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number 
 
 ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => {
   return loadSessionTranscript(sessionId, provider);
+});
+
+ipcMain.handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {
+  updateSessionState(provider, sessionId, patch);
+  return scanLocalSessions(50);
+});
+
+ipcMain.handle("sessions:open-in-finder", async (_event, sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => {
+  const filePath = findLocalSessionFile(sessionId, provider);
+  if (filePath) {
+    shell.showItemInFolder(filePath);
+    return true;
+  }
+
+  if (cwd) {
+    await shell.openPath(cwd);
+    return true;
+  }
+
+  return false;
 });
 
 ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {

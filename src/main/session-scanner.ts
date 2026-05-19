@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { LocalSession, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
+import { applySessionStates } from "./session-state-store.js";
 
 const transcriptCache = new Map<string, { filePath: string; mtime: number; transcript: SessionTranscript | null }>();
 
@@ -9,7 +10,14 @@ export function scanLocalSessions(limit = 50): LocalSession[] {
   const codex = scanCodexSessions(limit);
   const claude = scanClaudeSessions(limit);
 
-  return dedupeSessions([...codex, ...claude]).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+  return applySessionStates(dedupeSessions([...codex, ...claude]))
+    .sort((a, b) => {
+      if (a.pinnedAt && b.pinnedAt) return b.pinnedAt - a.pinnedAt;
+      if (a.pinnedAt) return -1;
+      if (b.pinnedAt) return 1;
+      return b.updatedAt - a.updatedAt;
+    })
+    .slice(0, limit);
 }
 
 export function loadSessionTranscript(sessionId: string, provider: ProviderId): SessionTranscript | null {
@@ -41,6 +49,10 @@ function findSessionFile(sessionId: string, provider: ProviderId): string | null
 
   const projectsDir = join(homedir(), ".claude", "projects");
   return findLatestSessionFile(projectsDir, 3, sessionId, parseClaudeSession);
+}
+
+export function findLocalSessionFile(sessionId: string, provider: ProviderId): string | null {
+  return findSessionFile(sessionId, provider);
 }
 
 function scanCodexSessions(limit: number): LocalSession[] {
@@ -119,13 +131,15 @@ function parseCodexSession(filePath: string): LocalSession | null {
     preview: preview || basename(cwd || filePath, ".jsonl"),
     createdAt: Number.isFinite(createdAt) ? createdAt : stat.birthtimeMs,
     updatedAt: stat.mtimeMs,
-    name: null
+    name: null,
+    sourcePath: filePath
   };
 }
 
 function parseCodexTranscript(filePath: string): SessionTranscript | null {
-  const local = parseCodexSession(filePath);
-  if (!local) return null;
+  const parsedLocal = parseCodexSession(filePath);
+  if (!parsedLocal) return null;
+  const local = applySessionStates([parsedLocal])[0] ?? parsedLocal;
 
   const turns: SessionTurn[] = [];
   let current: SessionTurn | null = null;
@@ -381,13 +395,15 @@ function parseClaudeSession(filePath: string): LocalSession | null {
     preview: preview || "(Claude session)",
     createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : stat.birthtimeMs,
     updatedAt: stat.mtimeMs,
-    name: null
+    name: null,
+    sourcePath: filePath
   };
 }
 
 function parseClaudeTranscript(filePath: string): SessionTranscript | null {
-  const local = parseClaudeSession(filePath);
-  if (!local) return null;
+  const parsedLocal = parseClaudeSession(filePath);
+  if (!parsedLocal) return null;
+  const local = applySessionStates([parsedLocal])[0] ?? parsedLocal;
 
   const turns: SessionTurn[] = [];
   let current: SessionTurn | null = null;

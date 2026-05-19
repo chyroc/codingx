@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, ChatResult, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionTranscript } from "./shared/agent.js";
+import type { AgentSettings, BranchInfo, ChatChunk, ChatRequest, ChatResult, LocalSession, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent.js";
 
 contextBridge.exposeInMainWorld("codingx", {
   chat: (request: ChatRequest): Promise<ChatResult> => ipcRenderer.invoke("agent:chat", request),
@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld("codingx", {
   updateSettings: (settings: AgentSettings): Promise<AgentSettings> => ipcRenderer.invoke("settings:update", settings),
   scanLocalSessions: (options?: { limit?: number }): Promise<LocalSession[]> => ipcRenderer.invoke("sessions:scan-local", options),
   loadSessionTranscript: (sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => ipcRenderer.invoke("sessions:load-transcript", sessionId, provider),
+  updateSessionState: (sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> =>
+    ipcRenderer.invoke("sessions:update-state", sessionId, provider, patch),
+  openSessionInFinder: (sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => ipcRenderer.invoke("sessions:open-in-finder", sessionId, provider, cwd),
   onChatChunk: (callback: (chunk: ChatChunk) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, chunk: ChatChunk) => callback(chunk);
     ipcRenderer.on("agent:chunk", listener);

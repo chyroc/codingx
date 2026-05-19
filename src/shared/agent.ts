@@ -59,6 +59,18 @@ export type LocalSession = {
   createdAt: number;
   updatedAt: number;
   name: string | null;
+  sourcePath?: string;
+  pinned?: boolean;
+  pinnedAt?: number;
+  unread?: boolean;
+  running?: boolean;
+};
+
+export type SessionStatePatch = {
+  name?: string | null;
+  pinned?: boolean;
+  unread?: boolean;
+  running?: boolean;
 };
 
 export type SessionItemKind = "assistant" | "reasoning" | "tool" | "command" | "file_change" | "subagent" | "system";
