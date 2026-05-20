@@ -65,19 +65,38 @@ function configureDevelopmentInstance(): string | null {
   return safeInstanceId;
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   registerIpcHandlers();
   createWindow();
 
   if (process.env.CODINGX_AUTOMATION === "1" && mainWindow) {
-    const port = parseInt(process.env.CODINGX_AUTOMATION_PORT || "47321", 10);
-    startAutomationServer(mainWindow, port);
+    try {
+      await startAutomationServer(mainWindow, {
+        port: parseAutomationPort(process.env.CODINGX_AUTOMATION_PORT || "47321"),
+        autoPort: process.env.CODINGX_AUTOMATION_PORT_AUTO === "1",
+        cwd: process.cwd(),
+        instanceId: developmentInstanceId,
+        rendererUrl: process.env.VITE_DEV_SERVER_URL || null
+      });
+    } catch {
+      console.error("[automation] startup failed; quitting to avoid controlling a stale instance");
+      app.quit();
+      return;
+    }
   }
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+function parseAutomationPort(value: string): number {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port <= 0 || port >= 65536) {
+    throw new Error(`Invalid CODINGX_AUTOMATION_PORT: ${value}`);
+  }
+  return port;
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

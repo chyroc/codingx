@@ -2,6 +2,28 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { BrowserWindow } from "electron";
 import type { AutomationErrorCode, AutomationRequest, AutomationResponse, DOMSnapshot, ElementInfo, Rect } from "../shared/automation-protocol.js";
 
+interface AutomationServerOptions {
+  port?: number;
+  host?: string;
+  autoPort?: boolean;
+  cwd?: string;
+  instanceId?: string | null;
+  rendererUrl?: string | null;
+}
+
+interface AutomationServerState {
+  host: string;
+  port: number;
+  cwd: string;
+  instanceId: string | null;
+  rendererUrl: string | null;
+  pid: number;
+}
+
+export interface AutomationServerInfo extends AutomationServerState {
+  url: string;
+}
+
 class AutomationError extends Error {
   constructor(public code: AutomationErrorCode, message: string) {
     super(message);
@@ -9,6 +31,7 @@ class AutomationError extends Error {
 }
 
 let server: Server | null = null;
+let serverState: AutomationServerState | null = null;
 
 function normalizeSelector(input: string): { css: string; mode: "css" | "text" } {
   if (input.startsWith("aria=")) {
@@ -577,7 +600,9 @@ function sendJSON(res: ServerResponse, status: number, body: unknown): void {
   res.end(json);
 }
 
-async function handleRequest(win: BrowserWindow, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handleRequest(win: BrowserWindow, state: AutomationServerState, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const requestPath = req.url?.split("?")[0] ?? "/";
+
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -588,12 +613,20 @@ async function handleRequest(win: BrowserWindow, req: IncomingMessage, res: Serv
     return;
   }
 
-  if (req.method === "GET" && req.url === "/automation/health") {
-    sendJSON(res, 200, { status: "ok", commands: Object.keys(commands) });
+  if (req.method === "GET" && requestPath === "/automation/health") {
+    sendJSON(res, 200, {
+      status: "ok",
+      cwd: state.cwd,
+      instanceId: state.instanceId,
+      rendererUrl: state.rendererUrl || win.webContents.getURL() || null,
+      automationPort: state.port,
+      pid: state.pid,
+      commands: Object.keys(commands)
+    });
     return;
   }
 
-  if (req.method !== "POST" || req.url !== "/automation") {
+  if (req.method !== "POST" || requestPath !== "/automation") {
     sendJSON(res, 404, { error: "Not found. Use POST /automation or GET /automation/health" });
     return;
   }
@@ -657,25 +690,89 @@ async function handleRequest(win: BrowserWindow, req: IncomingMessage, res: Serv
   }
 }
 
-export function startAutomationServer(win: BrowserWindow, port = 47321): void {
-  if (server) return;
+export async function startAutomationServer(win: BrowserWindow, options: number | AutomationServerOptions = 47321): Promise<AutomationServerInfo> {
+  if (server && serverState) return toServerInfo(serverState);
 
-  server = createServer((req, res) => {
-    handleRequest(win, req, res).catch((error) => {
-      if (!res.headersSent) {
-        sendJSON(res, 500, { id: "", success: false, error: { code: "INTERNAL_ERROR", message: String(error) } });
+  const normalized = typeof options === "number" ? { port: options } : options;
+  const host = normalized.host || "127.0.0.1";
+  let port = normalized.port ?? 47321;
+  validatePort(port);
+
+  while (port < 65536) {
+    try {
+      return await listenAutomationServer(win, {
+        host,
+        port,
+        cwd: normalized.cwd || process.cwd(),
+        instanceId: normalized.instanceId || null,
+        rendererUrl: normalized.rendererUrl || null,
+        pid: process.pid
+      });
+    } catch (error) {
+      if (normalized.autoPort === true && isPortConflict(error) && port < 65535) {
+        const code = error && typeof error === "object" && "code" in error ? String(error.code) : "unknown";
+        console.warn(`[automation] port ${port} is unavailable (${code}); trying ${port + 1}`);
+        port += 1;
+        continue;
       }
-    });
-  });
 
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`[automation] server listening on http://127.0.0.1:${port}`);
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[automation] failed to listen on http://${host}:${port}: ${message}`);
+      throw error;
+    }
+  }
+
+  throw new Error("No automation port is available below 65536");
+}
+
+function listenAutomationServer(win: BrowserWindow, state: AutomationServerState): Promise<AutomationServerInfo> {
+  return new Promise((resolve, reject) => {
+    const candidate = createServer((req, res) => {
+      handleRequest(win, state, req, res).catch((error) => {
+        if (!res.headersSent) {
+          sendJSON(res, 500, { id: "", success: false, error: { code: "INTERNAL_ERROR", message: String(error) } });
+        }
+      });
+    });
+
+    const onError = (error: NodeJS.ErrnoException) => {
+      candidate.off("listening", onListening);
+      reject(error);
+    };
+
+    const onListening = () => {
+      candidate.off("error", onError);
+      server = candidate;
+      serverState = state;
+      console.log(`[automation] server listening on ${toServerInfo(state).url} cwd=${state.cwd} instanceId=${state.instanceId ?? "none"} rendererUrl=${state.rendererUrl ?? "unknown"} pid=${state.pid}`);
+      resolve(toServerInfo(state));
+    };
+
+    candidate.once("error", onError);
+    candidate.once("listening", onListening);
+    candidate.listen(state.port, state.host);
   });
+}
+
+function toServerInfo(state: AutomationServerState): AutomationServerInfo {
+  return { ...state, url: `http://${state.host}:${state.port}` };
+}
+
+function validatePort(port: number): void {
+  if (!Number.isInteger(port) || port <= 0 || port >= 65536) {
+    throw new Error(`Invalid automation port: ${port}`);
+  }
+}
+
+function isPortConflict(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("code" in error)) return false;
+  return error.code === "EADDRINUSE" || error.code === "EACCES";
 }
 
 export function stopAutomationServer(): void {
   if (server) {
     server.close();
     server = null;
+    serverState = null;
   }
 }

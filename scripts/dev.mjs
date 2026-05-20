@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { request } from "node:http";
 import { createConnection, createServer } from "node:net";
 import { resolve } from "node:path";
 import process from "node:process";
@@ -9,13 +10,18 @@ const node = process.env.npm_node_execpath || process.execPath;
 const host = "127.0.0.1";
 const vitePort = await findAvailablePort(parsePort(process.env.CODINGX_DEV_PORT, 5173));
 const automationEnabled = process.env.CODINGX_AUTOMATION ?? "1";
-const automationPort = automationEnabled === "1" && !process.env.CODINGX_AUTOMATION_PORT
-  ? await findAvailablePort(47321)
-  : process.env.CODINGX_AUTOMATION_PORT;
+const automationAutoPort = automationEnabled === "1" && !process.env.CODINGX_AUTOMATION_PORT;
+const automationPort = automationEnabled === "1"
+  ? automationAutoPort
+    ? await findAvailablePort(47321)
+    : parsePort(process.env.CODINGX_AUTOMATION_PORT, 47321)
+  : undefined;
 const instanceId = process.env.CODINGX_DEV_INSTANCE_ID || createInstanceId(cwd, vitePort);
+const rendererUrl = `http://${host}:${vitePort}`;
 const childEnv = {
   ...process.env,
   CODINGX_AUTOMATION: automationEnabled,
+  CODINGX_AUTOMATION_PORT_AUTO: automationAutoPort ? "1" : "0",
   CODINGX_DEV_INSTANCE_ID: instanceId,
   CODINGX_DEV_PORT: String(vitePort)
 };
@@ -25,15 +31,19 @@ if (automationPort) {
 }
 
 console.log(`[dev] instance ${instanceId}`);
-console.log(`[dev] renderer http://${host}:${vitePort}`);
+console.log(`[dev] cwd ${cwd}`);
+console.log(`[dev] renderer ${rendererUrl}`);
 if (childEnv.CODINGX_AUTOMATION === "1") {
-  console.log(`[dev] automation http://${host}:${childEnv.CODINGX_AUTOMATION_PORT}`);
+  console.log(`[dev] automation requested http://${host}:${childEnv.CODINGX_AUTOMATION_PORT}${automationAutoPort ? " (auto)" : ""}`);
 }
 
 await run(node, [toolPath("typescript/bin/tsc"), "-p", "tsconfig.electron.json"]);
 
 const children = new Set();
 let shuttingDown = false;
+
+process.on("SIGINT", () => shutdown(130));
+process.on("SIGTERM", () => shutdown(143));
 
 const vite = spawnChild("renderer", node, [toolPath("vite/bin/vite.js"), "--host", host, "--port", String(vitePort), "--strictPort"], childEnv);
 
@@ -46,11 +56,27 @@ try {
 
 spawnChild("electron", node, [toolPath("electron/cli.js"), "."], {
   ...childEnv,
-  VITE_DEV_SERVER_URL: `http://${host}:${vitePort}`
+  VITE_DEV_SERVER_URL: rendererUrl
 });
 
-process.on("SIGINT", () => shutdown(130));
-process.on("SIGTERM", () => shutdown(143));
+if (childEnv.CODINGX_AUTOMATION === "1") {
+  try {
+    const health = await waitForAutomationHealth({
+      host,
+      startPort: Number(childEnv.CODINGX_AUTOMATION_PORT),
+      scanPorts: automationAutoPort,
+      cwd,
+      instanceId,
+      rendererUrl,
+      timeoutMs: 30_000
+    });
+    console.log(`[dev] automation ready http://${host}:${health.automationPort} pid=${health.pid} instance=${health.instanceId} cwd=${health.cwd}`);
+  } catch (error) {
+    console.error(`[dev] automation health check failed: ${error instanceof Error ? error.message : String(error)}`);
+    shutdown(1);
+    throw error;
+  }
+}
 
 function toolPath(path) {
   return resolve(cwd, "node_modules", path);
@@ -144,6 +170,72 @@ function waitForTcp(hostname, port, timeoutMs) {
 
     attempt();
   });
+}
+
+function waitForAutomationHealth({ host, startPort, scanPorts, cwd, instanceId, rendererUrl, timeoutMs }) {
+  const startedAt = Date.now();
+  const lastPort = scanPorts ? Math.min(startPort + 25, 65535) : startPort;
+
+  return new Promise((resolveWait, reject) => {
+    const attempt = async () => {
+      for (let port = startPort; port <= lastPort; port += 1) {
+        try {
+          const health = await fetchAutomationHealth(host, port);
+          if (matchesCurrentInstance(health, { port, cwd, instanceId, rendererUrl })) {
+            resolveWait(health);
+            return;
+          }
+        } catch {
+          // Keep polling until the current Electron process exposes its health endpoint.
+        }
+      }
+
+      if (Date.now() - startedAt > timeoutMs) {
+        reject(new Error(`Timed out waiting for automation health for ${instanceId}`));
+        return;
+      }
+
+      setTimeout(attempt, 200);
+    };
+
+    void attempt();
+  });
+}
+
+function fetchAutomationHealth(hostname, port) {
+  return new Promise((resolveHealth, reject) => {
+    const req = request({ hostname, port, path: "/automation/health", method: "GET", timeout: 500 }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        if (res.statusCode !== 200) {
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+
+        try {
+          resolveHealth(JSON.parse(Buffer.concat(chunks).toString("utf-8")));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+
+    req.on("timeout", () => req.destroy(new Error("health request timed out")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function matchesCurrentInstance(health, expected) {
+  return health
+    && health.status === "ok"
+    && health.cwd === expected.cwd
+    && health.instanceId === expected.instanceId
+    && health.rendererUrl === expected.rendererUrl
+    && health.automationPort === expected.port
+    && Number.isInteger(health.pid)
+    && health.pid > 0;
 }
 
 function shutdown(code) {
