@@ -125,8 +125,8 @@ function registerIpcHandlers(): void {
     return scanLocalSessions(options?.limit ?? 50);
   });
 
-  ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => {
-    return loadSessionTranscript(sessionId, provider);
+  ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null> => {
+    return loadSessionTranscript(sessionId, provider, sourcePath);
   });
 
   ipcMain.handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {

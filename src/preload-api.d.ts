@@ -16,7 +16,7 @@ declare global {
       getSettings?(): Promise<AgentSettings>;
       updateSettings?(settings: AgentSettings): Promise<AgentSettings>;
       scanLocalSessions?(options?: { limit?: number }): Promise<LocalSession[]>;
-      loadSessionTranscript?(sessionId: string, provider: ProviderId): Promise<SessionTranscript | null>;
+      loadSessionTranscript?(sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null>;
       updateSessionState?(sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]>;
       openSessionInFinder?(sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean>;
       openPath?(request: OpenPathRequest): Promise<boolean>;

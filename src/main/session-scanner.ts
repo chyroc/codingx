@@ -1,6 +1,6 @@
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import type { LocalSession, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
 import { applySessionStates } from "./session-state-store.js";
 
@@ -20,9 +20,9 @@ export function scanLocalSessions(limit = 50): LocalSession[] {
     .slice(0, limit);
 }
 
-export function loadSessionTranscript(sessionId: string, provider: ProviderId): SessionTranscript | null {
+export function loadSessionTranscript(sessionId: string, provider: ProviderId, sourcePath?: string): SessionTranscript | null {
   try {
-    const filePath = findSessionFile(sessionId, provider);
+    const filePath = findSessionFile(sessionId, provider, sourcePath);
     if (!filePath) return null;
     const mtime = statSync(filePath).mtimeMs;
     const cacheKey = `${provider}:${sessionId}`;
@@ -41,7 +41,10 @@ export function loadSessionTranscript(sessionId: string, provider: ProviderId): 
   }
 }
 
-function findSessionFile(sessionId: string, provider: ProviderId): string | null {
+function findSessionFile(sessionId: string, provider: ProviderId, sourcePath?: string): string | null {
+  const directFile = findDirectSessionFile(sessionId, provider, sourcePath);
+  if (directFile) return directFile;
+
   if (provider === "codex") {
     const sessionsDir = join(homedir(), ".codex", "sessions");
     return findLatestSessionFile(sessionsDir, 5, sessionId, parseCodexSession);
@@ -53,6 +56,29 @@ function findSessionFile(sessionId: string, provider: ProviderId): string | null
 
 export function findLocalSessionFile(sessionId: string, provider: ProviderId): string | null {
   return findSessionFile(sessionId, provider);
+}
+
+function findDirectSessionFile(sessionId: string, provider: ProviderId, sourcePath?: string): string | null {
+  if (!sourcePath || !sourcePath.endsWith(".jsonl")) return null;
+
+  const allowedRoot = provider === "codex" ? join(homedir(), ".codex", "sessions") : join(homedir(), ".claude", "projects");
+  if (!isPathInside(sourcePath, allowedRoot)) return null;
+
+  try {
+    const stat = statSync(sourcePath);
+    if (!stat.isFile()) return null;
+
+    const parsed = provider === "codex" ? parseCodexSession(sourcePath) : parseClaudeSession(sourcePath);
+    return parsed?.id === sessionId ? sourcePath : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPathInside(candidatePath: string, rootPath: string): boolean {
+  const candidate = resolve(candidatePath);
+  const root = resolve(rootPath);
+  return candidate === root || candidate.startsWith(`${root}${sep}`);
 }
 
 function scanCodexSessions(limit: number): LocalSession[] {

@@ -557,7 +557,7 @@ export function App() {
       };
     }
 
-    void loadSessionTranscript(session.id, session.provider)
+    void loadSessionTranscript(session.id, session.provider, session.sourcePath)
       .then((transcript) => {
         transcriptCacheRef.current.set(cacheKey, transcript);
         if (active) setSelectedTranscript(transcript);

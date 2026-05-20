@@ -15,7 +15,8 @@ contextBridge.exposeInMainWorld("codingx", {
   getSettings: (): Promise<AgentSettings> => ipcRenderer.invoke("settings:get"),
   updateSettings: (settings: AgentSettings): Promise<AgentSettings> => ipcRenderer.invoke("settings:update", settings),
   scanLocalSessions: (options?: { limit?: number }): Promise<LocalSession[]> => ipcRenderer.invoke("sessions:scan-local", options),
-  loadSessionTranscript: (sessionId: string, provider: ProviderId): Promise<SessionTranscript | null> => ipcRenderer.invoke("sessions:load-transcript", sessionId, provider),
+  loadSessionTranscript: (sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null> =>
+    ipcRenderer.invoke("sessions:load-transcript", sessionId, provider, sourcePath),
   updateSessionState: (sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> =>
     ipcRenderer.invoke("sessions:update-state", sessionId, provider, patch),
   openSessionInFinder: (sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => ipcRenderer.invoke("sessions:open-in-finder", sessionId, provider, cwd),
