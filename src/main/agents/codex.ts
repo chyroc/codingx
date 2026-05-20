@@ -336,7 +336,7 @@ const codexClient = new CodexAppServerClient();
 
 export class CodexAgentAdapter implements AgentAdapter {
   async run(request: ChatRequest, emit: ChunkEmitter): Promise<ChatResult> {
-    const sessionId = request.sessionId ?? randomUUID();
+    let sessionId = request.sessionId ?? randomUUID();
     let text = "";
 
     const collectingEmitter: ChunkEmitter = (chunk) => {
@@ -348,6 +348,10 @@ export class CodexAgentAdapter implements AgentAdapter {
       emit({ sessionId, provider: "codex", kind: "status", text: `Starting Codex app-server${request.launchProfile ? ` (${request.launchProfile.name})` : ""}` });
       await codexClient.ensureStarted(collectingEmitter, sessionId, request, request.env);
       const threadId = await codexClient.startThread(request);
+      if (!request.sessionId) {
+        sessionId = threadId;
+        codexClient.setEmitter(collectingEmitter, sessionId);
+      }
       emit({ sessionId, provider: "codex", kind: "status", text: `Codex thread ${threadId}` });
       return await new Promise<ChatResult>((resolve) => {
         const timeout = setTimeout(() => {

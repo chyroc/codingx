@@ -340,6 +340,33 @@ async function handleActionType(win: BrowserWindow, params: Record<string, unkno
   return { typed: true };
 }
 
+async function handleActionFill(win: BrowserWindow, params: Record<string, unknown>): Promise<unknown> {
+  const selector = params.selector as string;
+  const text = params.text as string;
+  if (!selector) throw new AutomationError("INVALID_PARAMS", "selector is required");
+  if (typeof text !== "string") throw new AutomationError("INVALID_PARAMS", "text is required");
+
+  const result = await execJS<ElementInfo | null>(win, `(function() {
+    var el = ${selectorJS(selector)};
+    if (!el) return null;
+    el.focus();
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      var setter = Object.getOwnPropertyDescriptor(el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
+      setter.call(el, ${JSON.stringify(text)});
+    } else if (el.isContentEditable) {
+      el.textContent = ${JSON.stringify(text)};
+    } else {
+      return null;
+    }
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ${JSON.stringify(text)} }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return ${ELEMENT_INFO_SNIPPET}(el);
+  })()`);
+
+  if (!result) throw new AutomationError("ELEMENT_NOT_FOUND", `No fillable element matches: ${selector}`);
+  return { filled: true, element: result };
+}
+
 async function handleActionPress(win: BrowserWindow, params: Record<string, unknown>): Promise<unknown> {
   const key = params.key as string;
   if (!key) throw new AutomationError("INVALID_PARAMS", "key is required");
@@ -571,6 +598,7 @@ const commands: Record<string, CommandHandler> = {
   "action.click": handleActionClick,
   "action.dblclick": handleActionDblclick,
   "action.type": handleActionType,
+  "action.fill": handleActionFill,
   "action.press": handleActionPress,
   "action.scroll": handleActionScroll,
   "action.drag": handleActionDrag,

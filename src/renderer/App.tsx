@@ -73,7 +73,9 @@ type ShortcutDefinition = {
 type LiveActivity = {
   phase: "thinking" | "tool";
   text: string;
+  startedAt: number;
   updatedAt: number;
+  details: string[];
 };
 type OpenTargetOption = {
   value: OpenTargetAppId;
@@ -112,6 +114,10 @@ type SessionMenuAnchor = {
   x: number;
   y: number;
 };
+type CompletedSessionResolution = {
+  session: LocalSession | null;
+  sessions: LocalSession[];
+};
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "codingx:sidebar-width";
 const OPEN_TARGET_STORAGE_KEY = "codingx:open-target-app";
@@ -121,6 +127,26 @@ const SIDEBAR_LEGACY_DEFAULT_WIDTH = 348;
 const SIDEBAR_MIN_WIDTH = 300;
 const SIDEBAR_MAX_WIDTH = 560;
 const TOOL_GROUP_COLLAPSE_THRESHOLD = 3;
+const COMPLETED_SESSION_SCAN_ATTEMPTS = 8;
+const COMPLETED_SESSION_SCAN_DELAY_MS = 250;
+
+function createLiveActivity(phase: LiveActivity["phase"], text: string, details: string[] = []): LiveActivity {
+  const now = Date.now();
+  return { phase, text, startedAt: now, updatedAt: now, details };
+}
+
+function summarizeLiveDetail(text: string | undefined): string {
+  return cleanDisplayText(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join("\n");
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function clampSidebarWidth(width: number): number {
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)));
@@ -340,6 +366,7 @@ export function App() {
   const [selectedSession, setSelectedSession] = useState<LocalSession | null>(null);
   const [selectedTranscript, setSelectedTranscript] = useState<SessionTranscript | null>(null);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
+  const [pendingTranscriptHydrationKey, setPendingTranscriptHydrationKey] = useState<string | null>(null);
   const [detailPanelOpen, setDetailPanelOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [branches, setBranches] = useState<BranchInfo[]>([]);
@@ -428,8 +455,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+    transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: isRunning ? "auto" : "smooth" });
+  }, [messages, isRunning]);
+
+  useEffect(() => {
+    if (!pendingTranscriptHydrationKey || transcriptLoading || isRunning || !selectedSession || !selectedTranscript) return;
+    if (sessionKey(selectedSession) !== pendingTranscriptHydrationKey) return;
+    if (selectedTranscript.id !== selectedSession.id || selectedTranscript.provider !== selectedSession.provider) return;
+    if (selectedTranscript.turns.length === 0) return;
+
+    setMessages([]);
+    setLiveActivity(null);
+    setPendingTranscriptHydrationKey(null);
+  }, [isRunning, pendingTranscriptHydrationKey, selectedSession, selectedTranscript, transcriptLoading]);
 
   useEffect(() => {
     if (!projectMenuOpen && !modeMenuOpen && !branchMenuOpen && !providerMenuOpen && !permissionMenuOpen) return;
@@ -754,6 +792,7 @@ export function App() {
     setSelectedSession(session);
     setMessages([]);
     setLiveActivity(null);
+    setPendingTranscriptHydrationKey(null);
     setAttachments([]);
     setProvider(session.provider);
     if (session.cwd) setCwd(session.cwd);
@@ -776,6 +815,7 @@ export function App() {
     setSelectedSession(null);
     setMessages([]);
     setLiveActivity(null);
+    setPendingTranscriptHydrationKey(null);
     setPrompt("");
     setAttachments([]);
     setSidebarMenuOpen(false);
@@ -819,6 +859,21 @@ export function App() {
 
     const nextSessions = await updateSessionState(sessionId, providerId, patch);
     applySessionList(nextSessions);
+  }
+
+  async function resolveCompletedSession(providerId: ProviderId, sessionId: string, promptText = "", completedAt = Date.now()): Promise<CompletedSessionResolution> {
+    const scanLocalSessions = window.codingx?.scanLocalSessions;
+    if (!scanLocalSessions) return { session: null, sessions };
+
+    let nextSessions = sessions;
+    for (let attempt = 0; attempt < COMPLETED_SESSION_SCAN_ATTEMPTS; attempt += 1) {
+      nextSessions = await scanLocalSessions({ limit: 50 });
+      const completedSession = findCompletedSession(nextSessions, providerId, sessionId, promptText, completedAt);
+      if (completedSession) return { session: completedSession, sessions: nextSessions };
+      await wait(COMPLETED_SESSION_SCAN_DELAY_MS);
+    }
+
+    return { session: null, sessions: nextSessions };
   }
 
   function placeSessionMenu(session: LocalSession, x: number, y: number) {
@@ -1021,17 +1076,24 @@ export function App() {
 
     if (chunk.kind === "status") {
       if (!isNoisyLiveStatus(chunk.text)) {
-        setLiveActivity((current) => current ?? { phase: "thinking", text: "正在思考", updatedAt: Date.now() });
+        setLiveActivity((current) => current ?? createLiveActivity("thinking", "正在思考"));
       }
       return;
     }
 
     if (chunk.kind === "tool") {
       liveToolCountRef.current += 1;
-      setLiveActivity({
-        phase: "tool",
-        text: `已运行 ${liveToolCountRef.current} 条命令`,
-        updatedAt: Date.now()
+      const detail = summarizeLiveDetail(chunk.text);
+      setLiveActivity((current) => {
+        const now = Date.now();
+        const details = detail ? [...(current?.details ?? []), detail].slice(-3) : current?.details ?? [];
+        return {
+          phase: "tool",
+          text: `已运行 ${liveToolCountRef.current} 条命令`,
+          startedAt: current?.startedAt ?? now,
+          updatedAt: now,
+          details
+        };
       });
       return;
     }
@@ -1083,7 +1145,7 @@ export function App() {
       await updateLocalSessionState(activeSessionAtSubmit, { running: true, unread: false });
     }
     liveToolCountRef.current = 0;
-    setLiveActivity({ phase: "thinking", text: "正在思考", updatedAt: Date.now() });
+    setLiveActivity(createLiveActivity("thinking", "正在思考"));
     setProjectMenuOpen(false);
     setModeMenuOpen(false);
     setBranchMenuOpen(false);
@@ -1120,18 +1182,16 @@ export function App() {
         branchMode,
         sessionId: activeSessionAtSubmit?.id
       });
-      if (window.codingx.scanLocalSessions) {
-        const nextSessions = await window.codingx.scanLocalSessions({ limit: 50 });
-        applySessionList(nextSessions);
-        const completedSession = nextSessions.find((session) => session.id === result.sessionId && session.provider === result.provider);
-        if (completedSession) {
-          runningSessionKeysRef.current.delete(sessionKey(completedSession));
-          unreadSessionKeysRef.current.delete(sessionKey(completedSession));
-          await updateLocalSessionState(completedSession, { running: false, unread: false });
-          if (!activeSessionAtSubmit) {
-            setSelectedSession(completedSession);
-          }
-        }
+      const resolved = await resolveCompletedSession(result.provider, result.sessionId, text, Date.now());
+      applySessionList(resolved.sessions);
+      if (resolved.session) {
+        const completedSessionKey = sessionKey(resolved.session);
+        runningSessionKeysRef.current.delete(completedSessionKey);
+        unreadSessionKeysRef.current.delete(completedSessionKey);
+        transcriptCacheRef.current.delete(completedSessionKey);
+        setPendingTranscriptHydrationKey(completedSessionKey);
+        setSelectedSession(resolved.session);
+        await updateLocalSessionState(resolved.session, { running: false, unread: false });
       }
     } catch (error) {
       setMessages((current) => [
@@ -1452,7 +1512,7 @@ export function App() {
             ) : (
               <div className="conversation-layout">
                 <div ref={transcriptRef} className="transcript">
-                  <LiveMessageStack messages={messages} />
+                  <LiveMessageStack messages={messages} onOpenFile={(file) => openPath({ ...file, cwd })} openTargetApp={openTargetApp} />
                   {liveActivity ? <LiveRunActivity activity={liveActivity} /> : null}
                 </div>
                 <Composer
@@ -3089,7 +3149,7 @@ function ChatDetailView({
 
   useEffect(() => {
     if (liveMessages.length === 0 && !liveActivity) return;
-    const frame = requestAnimationFrame(() => scrollToLatest("smooth"));
+    const frame = requestAnimationFrame(() => scrollToLatest("auto"));
     return () => cancelAnimationFrame(frame);
   }, [liveActivity?.updatedAt, liveMessages.length]);
 
@@ -3111,13 +3171,13 @@ function ChatDetailView({
 
       <section className="chat-detail-body" ref={detailBodyRef} onScroll={updateJumpToLatestVisibility}>
         {transcriptLoading ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
-        {!transcriptLoading && turns.length === 0 ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
+        {!transcriptLoading && turns.length === 0 && liveMessages.length === 0 && !liveActivity ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
         {turns.map((turn) => (
           <SessionTurnView key={turn.id} openTargetApp={openTargetApp} onOpenFile={onOpenFile} turn={turn} />
         ))}
         {liveMessages.length > 0 ? (
           <section className="detail-live-messages">
-            <LiveMessageStack messages={liveMessages} />
+            <LiveMessageStack messages={liveMessages} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
           </section>
         ) : null}
         {liveActivity ? <LiveRunActivity activity={liveActivity} /> : null}
@@ -3190,7 +3250,7 @@ function ChatDetailView({
   );
 }
 
-function LiveMessageStack({ messages }: { messages: AgentMessage[] }) {
+function LiveMessageStack({ messages, onOpenFile, openTargetApp }: { messages: AgentMessage[]; onOpenFile?: (file: OpenableFile) => void; openTargetApp?: OpenTargetAppId }) {
   type LiveMessageGroup = {
     id: string;
     user: AgentMessage | null;
@@ -3231,8 +3291,12 @@ function LiveMessageStack({ messages }: { messages: AgentMessage[] }) {
           ) : null}
           {group.replies.map((message) => (
             <section className="assistant-answer-block live-assistant-answer" key={message.id}>
-              <div className="assistant-answer-text">{formatAnswerText(message.content)}</div>
-              {message.status === "streaming" ? <span className="streaming-dot">处理中</span> : null}
+              <SmoothAssistantAnswer
+                text={message.content}
+                streaming={message.status === "streaming"}
+                onOpenFile={onOpenFile}
+                openTargetApp={openTargetApp}
+              />
               <div className="answer-actions">
                 <button aria-label="复制回复" title="复制回复" type="button" onClick={() => copyToClipboard(message.content)}>
                   <Clipboard size={15} />
@@ -3250,6 +3314,54 @@ function LiveMessageStack({ messages }: { messages: AgentMessage[] }) {
   );
 }
 
+function SmoothAssistantAnswer({
+  onOpenFile,
+  openTargetApp,
+  streaming,
+  text
+}: {
+  onOpenFile?: (file: OpenableFile) => void;
+  openTargetApp?: OpenTargetAppId;
+  streaming: boolean;
+  text: string;
+}) {
+  const [displayText, setDisplayText] = useState(() => (streaming ? "" : text));
+  const displayRef = useRef(displayText);
+
+  useEffect(() => {
+    if (!text.startsWith(displayRef.current)) {
+      displayRef.current = "";
+      setDisplayText("");
+    }
+
+    let frame = 0;
+    let lastFrameAt = performance.now();
+
+    const step = (now: number) => {
+      if (displayRef.current.length >= text.length) return;
+
+      const elapsed = Math.max(16, now - lastFrameAt);
+      lastFrameAt = now;
+      const lag = text.length - displayRef.current.length;
+      const charsPerSecond = streaming ? (lag > 240 ? 620 : lag > 80 ? 320 : 150) : 900;
+      const nextLength = Math.min(text.length, displayRef.current.length + Math.max(1, Math.floor((charsPerSecond * elapsed) / 1000)));
+      const nextText = text.slice(0, nextLength);
+      displayRef.current = nextText;
+      setDisplayText(nextText);
+      frame = requestAnimationFrame(step);
+    };
+
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [streaming, text]);
+
+  if (onOpenFile && openTargetApp) {
+    return <MarkdownContent className="assistant-answer-text" text={displayText} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />;
+  }
+
+  return <div className="assistant-answer-text">{formatAnswerText(displayText)}</div>;
+}
+
 function LiveNoticeMessage({ message }: { message: AgentMessage }) {
   const isError = message.status === "error";
 
@@ -3261,10 +3373,22 @@ function LiveNoticeMessage({ message }: { message: AgentMessage }) {
 }
 
 function LiveRunActivity({ activity }: { activity: LiveActivity }) {
+  const elapsedSeconds = Math.max(1, Math.round((Date.now() - activity.startedAt) / 1000));
+
   return (
     <div className={`live-run-status ${activity.phase}`}>
-      {activity.phase === "tool" ? <TerminalSquare size={15} /> : null}
-      <span>{activity.text}</span>
+      <div className="live-run-label">
+        {activity.phase === "tool" ? <TerminalSquare size={15} /> : null}
+        <span>{activity.text}</span>
+        {activity.phase === "tool" ? <span className="live-run-elapsed">{`已处理 ${elapsedSeconds}s`}</span> : null}
+      </div>
+      {activity.details.length > 0 ? (
+        <div className="live-run-details" aria-label="中间执行过程">
+          {activity.details.map((detail, index) => (
+            <pre className="live-run-detail" key={`${activity.startedAt}-${index}`}>{detail}</pre>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -3569,6 +3693,21 @@ function sessionMatchesSearch(session: LocalSession, query: string): boolean {
     .toLowerCase();
 
   return query.split(/\s+/).every((part) => searchable.includes(part));
+}
+
+function findCompletedSession(sessions: LocalSession[], providerId: ProviderId, sessionId: string, promptText: string, completedAt: number): LocalSession | null {
+  const exact = sessions.find((session) => session.id === sessionId && session.provider === providerId);
+  if (exact) return exact;
+
+  const normalizedPrompt = promptText.trim();
+  if (!normalizedPrompt) return null;
+
+  const recentWindowMs = 5 * 60 * 1000;
+  return sessions
+    .filter((session) => session.provider === providerId)
+    .filter((session) => Math.abs(completedAt - session.updatedAt) < recentWindowMs)
+    .filter((session) => session.preview.trim() === normalizedPrompt || sessionTitle(session).trim() === normalizedPrompt)
+    .sort((left, right) => right.updatedAt - left.updatedAt)[0] ?? null;
 }
 
 function sessionSortValue(session: LocalSession, sortMode: SidebarSortMode): number {

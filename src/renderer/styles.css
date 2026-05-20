@@ -2316,19 +2316,56 @@ button {
 
 .live-run-status {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
   min-height: 38px;
-  margin: 18px auto 14px;
+  margin: -16px 0 18px;
   color: #a0a5aa;
   font-size: 15px;
   font-weight: 520;
   line-height: 1.4;
 }
 
+.live-run-label {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+}
+
 .live-run-status svg {
   color: #9aa0a5;
+}
+
+.live-run-elapsed {
+  color: #b0b5ba;
+  font-size: 13px;
+  font-weight: 480;
+}
+
+.live-run-details {
+  display: grid;
+  width: min(690px, 100%);
+  gap: 7px;
+}
+
+.live-run-detail {
+  overflow: hidden;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid #eceeef;
+  border-radius: 8px;
+  background: #f5f6f7;
+  color: #60656a;
+  font-family: var(--font);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: pre-wrap;
 }
 
 .detail-live-messages {
