@@ -376,6 +376,7 @@ export function App() {
   const [branchesLoading, setBranchesLoading] = useState(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptCacheRef = useRef(new Map<string, SessionTranscript | null>());
+  const pendingTranscriptHydrationKeyRef = useRef<string | null>(null);
   const liveToolCountRef = useRef(0);
   const selectedSessionRef = useRef<LocalSession | null>(null);
   const isRunningRef = useRef(false);
@@ -457,6 +458,10 @@ export function App() {
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: isRunning ? "auto" : "smooth" });
   }, [messages, isRunning]);
+
+  useEffect(() => {
+    pendingTranscriptHydrationKeyRef.current = pendingTranscriptHydrationKey;
+  }, [pendingTranscriptHydrationKey]);
 
   useEffect(() => {
     if (!pendingTranscriptHydrationKey || transcriptLoading || isRunning || !selectedSession || !selectedTranscript) return;
@@ -579,14 +584,34 @@ export function App() {
       };
     }
 
-    setSelectedTranscript(null);
+    const isHydratingCompletedTurn = pendingTranscriptHydrationKeyRef.current === cacheKey;
+    if (!isHydratingCompletedTurn) {
+      setSelectedTranscript(null);
+    }
     setTranscriptLoading(true);
+
+    const applyLoadedTranscript = (loaded: SessionTranscript | null) => {
+      if (!active) return;
+      setSelectedTranscript(loaded);
+      if (
+        isHydratingCompletedTurn &&
+        loaded &&
+        loaded.id === session.id &&
+        loaded.provider === session.provider &&
+        loaded.turns.length > 0
+      ) {
+        setMessages([]);
+        setLiveActivity(null);
+        pendingTranscriptHydrationKeyRef.current = null;
+        setPendingTranscriptHydrationKey(null);
+      }
+    };
 
     if (transcriptCacheRef.current.has(cacheKey)) {
       const cachedTranscript = transcriptCacheRef.current.get(cacheKey) ?? null;
       const frame = requestAnimationFrame(() => {
         if (!active) return;
-        setSelectedTranscript(cachedTranscript);
+        applyLoadedTranscript(cachedTranscript);
         setTranscriptLoading(false);
       });
       return () => {
@@ -598,11 +623,11 @@ export function App() {
     void loadSessionTranscript(session.id, session.provider, session.sourcePath)
       .then((transcript) => {
         transcriptCacheRef.current.set(cacheKey, transcript);
-        if (active) setSelectedTranscript(transcript);
+        applyLoadedTranscript(transcript);
       })
       .catch(() => {
         transcriptCacheRef.current.set(cacheKey, null);
-        if (active) setSelectedTranscript(null);
+        applyLoadedTranscript(null);
       })
       .finally(() => {
         if (active) setTranscriptLoading(false);
@@ -792,6 +817,7 @@ export function App() {
     setSelectedSession(session);
     setMessages([]);
     setLiveActivity(null);
+    pendingTranscriptHydrationKeyRef.current = null;
     setPendingTranscriptHydrationKey(null);
     setAttachments([]);
     setProvider(session.provider);
@@ -815,6 +841,7 @@ export function App() {
     setSelectedSession(null);
     setMessages([]);
     setLiveActivity(null);
+    pendingTranscriptHydrationKeyRef.current = null;
     setPendingTranscriptHydrationKey(null);
     setPrompt("");
     setAttachments([]);
@@ -1189,6 +1216,7 @@ export function App() {
         runningSessionKeysRef.current.delete(completedSessionKey);
         unreadSessionKeysRef.current.delete(completedSessionKey);
         transcriptCacheRef.current.delete(completedSessionKey);
+        pendingTranscriptHydrationKeyRef.current = completedSessionKey;
         setPendingTranscriptHydrationKey(completedSessionKey);
         setSelectedSession(resolved.session);
         await updateLocalSessionState(resolved.session, { running: false, unread: false });
@@ -3170,7 +3198,7 @@ function ChatDetailView({
       </header>
 
       <section className="chat-detail-body" ref={detailBodyRef} onScroll={updateJumpToLatestVisibility}>
-        {transcriptLoading ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
+        {transcriptLoading && liveMessages.length === 0 && !liveActivity ? <p className="detail-empty-state">正在读取本地 session...</p> : null}
         {!transcriptLoading && turns.length === 0 && liveMessages.length === 0 && !liveActivity ? <p className="detail-empty-state">这个 session 暂时没有可渲染的消息。</p> : null}
         {turns.map((turn) => (
           <SessionTurnView key={turn.id} openTargetApp={openTargetApp} onOpenFile={onOpenFile} turn={turn} />

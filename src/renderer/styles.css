@@ -1118,12 +1118,19 @@ button {
 }
 
 .round-action.send {
-  background: #8e9297;
+  background: #202326;
   color: #fff;
 }
 
+.round-action.send:hover:not(:disabled) {
+  background: #1a1c1f;
+}
+
 .round-action.send:disabled {
-  opacity: 0.55;
+  background: #c9cdd0;
+  color: #fff;
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 .spinner {
