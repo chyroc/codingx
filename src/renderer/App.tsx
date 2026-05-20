@@ -86,6 +86,9 @@ type OpenableFile = {
   line?: number;
   column?: number;
 };
+type ToolStackEntry =
+  | { type: "item"; item: SessionItem }
+  | { type: "group"; id: string; items: SessionItem[] };
 type SessionMenuAnchor = {
   session: LocalSession;
   x: number;
@@ -98,6 +101,7 @@ const SIDEBAR_COLLAPSED_STORAGE_KEY = "codingx:sidebar-collapsed";
 const SIDEBAR_DEFAULT_WIDTH = 348;
 const SIDEBAR_MIN_WIDTH = 260;
 const SIDEBAR_MAX_WIDTH = 520;
+const TOOL_GROUP_COLLAPSE_THRESHOLD = 3;
 
 function clampSidebarWidth(width: number): number {
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)));
@@ -3111,6 +3115,7 @@ function LiveRunActivity({ activity }: { activity: LiveActivity }) {
 
 const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFile, turn }: { openTargetApp: OpenTargetAppId; onOpenFile: (file: OpenableFile) => void; turn: SessionTurn }) {
   const toolItems = turn.items.filter((item) => item.kind !== "assistant");
+  const toolStackEntries = useMemo(() => groupToolStackEntries(toolItems), [toolItems]);
   const finalAnswer = turn.finalAnswer || turn.items.find((item) => item.kind === "assistant")?.text || "";
   const completed = turn.status === "completed" && Boolean(finalAnswer);
   const duration = formatDuration(turn.startedAt, turn.completedAt);
@@ -3136,8 +3141,12 @@ const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFil
           </summary>
           {toolsOpen ? (
             <div className="tool-stack">
-              {toolItems.map((item) => (
-                <ToolTraceItem key={item.id} item={item} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
+              {toolStackEntries.map((entry) => (
+                entry.type === "group" ? (
+                  <ToolTraceGroup key={entry.id} items={entry.items} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
+                ) : (
+                  <ToolTraceItem key={entry.item.id} item={entry.item} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
+                )
               ))}
             </div>
           ) : null}
@@ -3158,6 +3167,45 @@ const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFil
         </section>
       ) : null}
     </article>
+  );
+});
+
+const ToolTraceGroup = memo(function ToolTraceGroup({ items, onOpenFile, openTargetApp }: { items: SessionItem[]; onOpenFile: (file: OpenableFile) => void; openTargetApp: OpenTargetAppId }) {
+  const hasFailure = items.some((item) => item.status === "failed");
+  const timestamp = toolGroupTimeRange(items);
+  const groupKey = items.map((item) => item.id).join("|");
+  const [open, setOpen] = useState(hasFailure);
+
+  useEffect(() => {
+    setOpen(hasFailure);
+  }, [groupKey, hasFailure]);
+
+  return (
+    <details className={`tool-trace-group ${hasFailure ? "failed" : ""}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <span className="tool-trace-icon">{toolGroupIcon(items)}</span>
+        <span className="tool-trace-title">{toolGroupSummary(items)}</span>
+        {timestamp ? <span className="tool-trace-time">{timestamp}</span> : null}
+        {hasFailure ? <span className="tool-status failed">含失败</span> : null}
+        <ChevronDown size={14} />
+      </summary>
+      <div className="tool-trace-group-body">
+        {items.map((item) => (
+          <ToolTraceCompactItem key={item.id} item={item} />
+        ))}
+      </div>
+    </details>
+  );
+});
+
+const ToolTraceCompactItem = memo(function ToolTraceCompactItem({ item }: { item: SessionItem }) {
+  const status = item.status && item.status !== "completed" ? statusCopy(item.status) : "";
+
+  return (
+    <div className={`tool-trace-compact-item ${item.status === "failed" ? "failed" : ""}`} title={toolTraceCompactTooltip(item)}>
+      <span className="tool-trace-compact-title">{toolTraceCompactTitle(item)}</span>
+      {status ? <span className={`tool-trace-compact-meta ${item.status || ""}`}>{status}</span> : null}
+    </div>
   );
 });
 
@@ -3523,6 +3571,128 @@ function formatDuration(startedAt?: number, completedAt?: number): string {
   const seconds = totalSeconds % 60;
   if (minutes <= 0) return `${seconds}s`;
   return `${minutes}m ${seconds}s`;
+}
+
+function groupToolStackEntries(items: SessionItem[]): ToolStackEntry[] {
+  const entries: ToolStackEntry[] = [];
+  let pendingTools: SessionItem[] = [];
+
+  const flushPendingTools = () => {
+    if (pendingTools.length >= TOOL_GROUP_COLLAPSE_THRESHOLD) {
+      entries.push({
+        type: "group",
+        id: `${pendingTools[0].id}-tool-group-${pendingTools.length}`,
+        items: pendingTools
+      });
+    } else {
+      entries.push(...pendingTools.map((item): ToolStackEntry => ({ type: "item", item })));
+    }
+    pendingTools = [];
+  };
+
+  for (const item of items) {
+    if (isCollapsibleToolItem(item)) {
+      pendingTools.push(item);
+      continue;
+    }
+
+    flushPendingTools();
+    entries.push({ type: "item", item });
+  }
+
+  flushPendingTools();
+  return entries;
+}
+
+function isCollapsibleToolItem(item: SessionItem): boolean {
+  return item.kind === "tool" || item.kind === "command" || item.kind === "file_change" || item.kind === "subagent";
+}
+
+function toolGroupSummary(items: SessionItem[]): string {
+  const commandCount = items.filter((item) => item.kind === "command").length;
+  const fileChangeCount = items.filter((item) => item.kind === "file_change").length;
+  const subagentCount = items.filter((item) => item.kind === "subagent").length;
+  const otherCount = items.length - commandCount - fileChangeCount - subagentCount;
+  const parts = [
+    commandCount > 0 ? `${commandCount} 条命令` : "",
+    fileChangeCount > 0 ? `${fileChangeCount} 个文件变更` : "",
+    subagentCount > 0 ? `${subagentCount} 个子任务` : "",
+    otherCount > 0 ? `${otherCount} 次工具调用` : ""
+  ].filter(Boolean);
+
+  return `已折叠 ${items.length} 条工具${parts.length > 0 ? `：${parts.join("、")}` : ""}`;
+}
+
+function toolGroupTimeRange(items: SessionItem[]): string {
+  const timestamps = items.map((item) => item.timestamp).filter((timestamp): timestamp is number => Boolean(timestamp));
+  if (timestamps.length === 0) return "";
+
+  const first = formatClockTime(timestamps[0]);
+  const last = formatClockTime(timestamps[timestamps.length - 1]);
+  if (!first || first === last) return first;
+  return `${first}-${last}`;
+}
+
+function toolGroupIcon(items: SessionItem[]): ReactNode {
+  if (items.every((item) => item.kind === "command")) return <TerminalSquare size={15} />;
+  if (items.every((item) => item.kind === "file_change")) return <Plus size={15} />;
+  if (items.every((item) => item.kind === "subagent")) return <Bot size={15} />;
+  if (items.some((item) => /search|grep|find/i.test(item.toolName || item.title))) return <Search size={15} />;
+  return <Command size={15} />;
+}
+
+function toolTraceCompactTitle(item: SessionItem): string {
+  const command = toolInputField(item.input, "cmd") || toolInputField(item.input, "command");
+  if (item.kind === "command" && command) return command;
+  if (item.kind === "command") return toolTraceSummary(item);
+  if (item.kind === "file_change") return item.title || "文件变更";
+  if (item.kind === "subagent") return item.agentName ? `子任务：${item.agentName}` : item.title || "子任务";
+
+  const query = toolInputField(item.input, "query") || toolInputField(item.input, "q") || toolInputField(item.input, "pattern");
+  if (/search|grep|find/i.test(item.toolName || item.title) && query) return `搜索 ${query}`;
+
+  const path = toolInputField(item.input, "path") || toolInputField(item.input, "ref_id") || toolInputField(item.input, "file");
+  if (/read|open|cat|sed/i.test(item.toolName || item.title) && path) return `读取 ${path}`;
+
+  return item.title || toolTraceSummary(item);
+}
+
+function toolTraceCompactDetail(item: SessionItem): string {
+  if (item.kind === "command") return item.output ? compactOutputPreview(item.output) : "";
+  if (item.kind === "file_change") return compactOutputPreview(item.output || item.input || "");
+  if (item.kind === "subagent") return compactOutputPreview(item.text || item.output || item.input || "");
+  return compactOutputPreview(item.output || item.text || "");
+}
+
+function toolTraceCompactTooltip(item: SessionItem): string {
+  return [toolTraceCompactTitle(item), toolTraceCompactDetail(item)].filter(Boolean).join("\n");
+}
+
+function toolInputField(input: string | undefined, key: string): string {
+  if (!input) return "";
+  try {
+    const parsed = JSON.parse(input) as unknown;
+    if (parsed && typeof parsed === "object" && key in parsed) {
+      const value = (parsed as Record<string, unknown>)[key];
+      if (typeof value === "string") return firstCompactLine(value);
+      if (typeof value === "number" || typeof value === "boolean") return String(value);
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function firstCompactLine(text: string | undefined): string {
+  return (text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean) || "";
+}
+
+function compactOutputPreview(text: string): string {
+  const line = firstCompactLine(text);
+  return line.length > 120 ? `${line.slice(0, 117)}...` : line;
 }
 
 function toolTraceIcon(item: SessionItem): ReactNode {
