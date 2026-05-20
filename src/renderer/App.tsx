@@ -1234,20 +1234,18 @@ export function App() {
       )}
 
       <section className="workspace">
-        {sidebarCollapsed ? null : (
-          <TopBar
-            detailsOpen={detailPanelOpen}
-            openTargetApp={openTargetApp}
-            projectPath={cwd}
-            sidebarCollapsed={sidebarCollapsed}
-            onDetailsToggle={() => setDetailPanelOpen((open) => !open)}
-            onOpenTargetSelect={selectOpenTargetApp}
-            onSidebarToggle={() => {
-              setSidebarCollapsed(true);
-              closeFloatingMenus();
-            }}
-          />
-        )}
+        <TopBar
+          detailsOpen={detailPanelOpen}
+          openTargetApp={openTargetApp}
+          projectPath={cwd}
+          sidebarCollapsed={sidebarCollapsed}
+          onDetailsToggle={() => setDetailPanelOpen((open) => !open)}
+          onOpenTargetSelect={selectOpenTargetApp}
+          onSidebarToggle={() => {
+            setSidebarCollapsed((collapsed) => !collapsed);
+            closeFloatingMenus();
+          }}
+        />
 
         <div className="chat-stage">
             {selectedSession ? (
