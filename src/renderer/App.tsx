@@ -1424,9 +1424,7 @@ export function App() {
             ) : (
               <div className="conversation-layout">
                 <div ref={transcriptRef} className="transcript">
-                  {messages.map((message) => (
-                    <MessageBubble key={message.id} message={message} />
-                  ))}
+                  <LiveMessageStack messages={messages} />
                   {liveActivity ? <LiveRunActivity activity={liveActivity} /> : null}
                 </div>
                 <Composer
@@ -3020,9 +3018,7 @@ function ChatDetailView({
         ))}
         {liveMessages.length > 0 ? (
           <section className="detail-live-messages">
-            {liveMessages.map((message) => (
-              <MessageBubble key={message.id} message={message} />
-            ))}
+            <LiveMessageStack messages={liveMessages} />
           </section>
         ) : null}
         {liveActivity ? <LiveRunActivity activity={liveActivity} /> : null}
@@ -3092,14 +3088,72 @@ function ChatDetailView({
   );
 }
 
-function MessageBubble({ message }: { message: AgentMessage }) {
-  const isUser = message.role === "user";
+function LiveMessageStack({ messages }: { messages: AgentMessage[] }) {
+  type LiveMessageGroup = {
+    id: string;
+    user: AgentMessage | null;
+    replies: AgentMessage[];
+    notices: AgentMessage[];
+  };
+
+  const groups: LiveMessageGroup[] = [];
+  let current: LiveMessageGroup | null = null;
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      current = { id: message.id, user: message, replies: [], notices: [] };
+      groups.push(current);
+      continue;
+    }
+
+    if (!current) {
+      current = { id: message.id, user: null, replies: [], notices: [] };
+      groups.push(current);
+    }
+
+    if (message.role === "assistant" && message.status !== "error") {
+      current.replies.push(message);
+    } else {
+      current.notices.push(message);
+    }
+  }
+
+  return (
+    <>
+      {groups.map((group) => (
+        <article className="session-turn live-session-turn" key={group.id}>
+          {group.user ? (
+            <div className="user-query-row">
+              <div className="user-query-bubble">{renderInlineText(cleanDisplayText(group.user.content))}</div>
+            </div>
+          ) : null}
+          {group.replies.map((message) => (
+            <section className="assistant-answer-block live-assistant-answer" key={message.id}>
+              <div className="assistant-answer-text">{formatAnswerText(message.content)}</div>
+              {message.status === "streaming" ? <span className="streaming-dot">处理中</span> : null}
+              <div className="answer-actions">
+                <button aria-label="复制回复" title="复制回复" type="button" onClick={() => copyToClipboard(message.content)}>
+                  <Clipboard size={15} />
+                </button>
+                <span className="answer-time">{formatClockTime(message.timestamp)}</span>
+              </div>
+            </section>
+          ))}
+          {group.notices.map((message) => (
+            <LiveNoticeMessage key={message.id} message={message} />
+          ))}
+        </article>
+      ))}
+    </>
+  );
+}
+
+function LiveNoticeMessage({ message }: { message: AgentMessage }) {
   const isError = message.status === "error";
 
   return (
-    <article className={`message-bubble ${isUser ? "user" : "assistant"} ${isError ? "error" : ""}`}>
+    <article className={`message-bubble ${isError ? "error" : ""}`}>
       <p>{message.content}</p>
-      {message.status === "streaming" ? <span className="streaming-dot">处理中</span> : null}
     </article>
   );
 }
