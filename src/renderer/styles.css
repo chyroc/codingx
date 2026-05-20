@@ -2539,6 +2539,76 @@ button {
   color: #202326;
 }
 
+.launch-profile-group {
+  padding: 0;
+}
+
+.launch-profile-list {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+}
+
+.launch-profile-list > p,
+.launch-profile-env-table > p {
+  margin: 4px 0;
+  color: #9aa0a5;
+  font-size: 14px;
+}
+
+.launch-profile {
+  overflow: hidden;
+  border: 1px solid #ebecee;
+  border-radius: 9px;
+  background: #fbfbfc;
+}
+
+.launch-profile-main,
+.launch-profile-options {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+}
+
+.launch-profile-main {
+  grid-template-columns: 42px minmax(150px, 0.7fr) minmax(240px, 1.3fr) auto;
+  border-bottom: 1px solid #ebecee;
+}
+
+.launch-profile-options {
+  grid-template-columns: minmax(260px, 1.4fr) minmax(170px, 0.8fr) 140px;
+}
+
+.launch-profile-main input,
+.launch-profile-options input,
+.launch-profile-options select {
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid #dfe2e5;
+  border-radius: 10px;
+  background: #fff;
+  color: #202326;
+  font: 13px "SF Mono", ui-monospace, monospace;
+  outline: none;
+}
+
+.launch-profile-main input:focus,
+.launch-profile-options input:focus,
+.launch-profile-options select:focus {
+  border-color: #88bfff;
+  box-shadow: 0 0 0 3px rgba(57, 154, 255, 0.14);
+}
+
+.launch-profile-examples {
+  padding-top: 0;
+}
+
+.launch-profile-env-table {
+  padding-top: 0;
+}
+
 .switch {
   display: flex;
   width: 38px;

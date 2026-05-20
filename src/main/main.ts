@@ -11,7 +11,7 @@ import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
 import { findLocalSessionFile, loadSessionTranscript, scanLocalSessions } from "./session-scanner.js";
 import { updateSessionState } from "./session-state-store.js";
-import { providerEnvFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
+import { providerEnvFromSettings, providerLaunchProfileFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
 import { resolveAgentWorkdir } from "./worktree.js";
 import { startAutomationServer } from "./automation-server.js";
 
@@ -90,10 +90,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
     const adapter = await getAgentAdapter(request.provider);
     const settings = await readAgentSettings();
-    const providerEnv = providerEnvFromSettings(settings, request.provider);
+    const launchProfile = providerLaunchProfileFromSettings(settings, request.provider, request.launchProfileId);
+    const providerEnv = providerEnvFromSettings(settings, request.provider, request.launchProfileId);
     const runnableRequest = await resolveAgentWorkdir(request);
     const emit = (chunk: ChatChunk) => event.sender.send("agent:chunk", chunk);
-    return adapter.run({ ...runnableRequest, env: providerEnv }, emit);
+    return adapter.run({ ...runnableRequest, env: providerEnv, launchProfile }, emit);
   });
 
   ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {

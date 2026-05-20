@@ -52,6 +52,8 @@ export type ChatRequest = {
   prompt: string;
   attachments?: ChatAttachment[];
   cwd?: string;
+  launchProfileId?: string;
+  launchProfile?: AgentLaunchProfile;
   model?: string;
   effort?: "low" | "medium" | "high" | "max";
   permissionMode?: AgentPermissionMode;
@@ -165,9 +167,21 @@ export type AgentEnvironmentVariable = {
   enabled: boolean;
 };
 
+export type AgentLaunchProfile = {
+  id: string;
+  provider: ProviderId;
+  name: string;
+  enabled: boolean;
+  command?: string;
+  args?: string;
+  model?: string;
+  effort?: "low" | "medium" | "high" | "max";
+  env: AgentEnvironmentVariable[];
+};
+
 export type AgentShortcutSettings = Record<string, string[]>;
 
 export type AgentSettings = {
-  env: Record<ProviderId, AgentEnvironmentVariable[]>;
+  launchProfiles: Record<ProviderId, AgentLaunchProfile[]>;
   shortcuts: AgentShortcutSettings;
 };

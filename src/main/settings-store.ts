@@ -1,17 +1,21 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentEnvironmentVariable, AgentSettings, AgentShortcutSettings, ProviderId } from "../shared/agent.js";
+import type { AgentEnvironmentVariable, AgentLaunchProfile, AgentSettings, AgentShortcutSettings, ProviderId } from "../shared/agent.js";
 
 const configDir = join(homedir(), "\.codingx");
 const settingsFile = join(configDir, "agent-settings.json");
 
 const defaultSettings: AgentSettings = {
-  env: {
+  launchProfiles: {
     claude: [],
     codex: []
   },
   shortcuts: {}
+};
+
+type LegacyAgentSettings = Partial<AgentSettings> & {
+  env?: Partial<Record<ProviderId, unknown>>;
 };
 
 const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -19,7 +23,7 @@ const envNamePattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export async function readAgentSettings(): Promise<AgentSettings> {
   try {
     const raw = await readFile(settingsFile, "utf-8");
-    return normalizeSettings(JSON.parse(raw) as Partial<AgentSettings>);
+    return normalizeSettings(JSON.parse(raw) as LegacyAgentSettings);
   } catch {
     await writeAgentSettings(defaultSettings);
     return defaultSettings;
@@ -33,23 +37,56 @@ export async function writeAgentSettings(settings: AgentSettings): Promise<Agent
   return normalized;
 }
 
-export function providerEnvFromSettings(settings: AgentSettings, provider: ProviderId): Record<string, string> {
+export function providerLaunchProfileFromSettings(settings: AgentSettings, provider: ProviderId, profileId?: string): AgentLaunchProfile | undefined {
+  if (!profileId) return undefined;
+  const profiles = settings.launchProfiles?.[provider] || [];
+  return profiles.find((profile) => profile.enabled && profile.id === profileId);
+}
+
+export function providerEnvFromSettings(settings: AgentSettings, provider: ProviderId, profileId?: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const item of settings.env[provider] || []) {
-    const key = item.key.trim();
-    if (!item.enabled || !envNamePattern.test(key)) continue;
-    env[key] = item.value;
+  const profile = providerLaunchProfileFromSettings(settings, provider, profileId);
+  for (const item of profile?.env || []) {
+    mergeEnvItem(env, item);
   }
   return env;
 }
 
-function normalizeSettings(settings: Partial<AgentSettings>): AgentSettings {
+function mergeEnvItem(env: Record<string, string>, item: AgentEnvironmentVariable): void {
+  const key = item.key.trim();
+  if (!item.enabled || !envNamePattern.test(key)) return;
+  env[key] = item.value;
+}
+
+function normalizeSettings(settings: LegacyAgentSettings): AgentSettings {
   return {
-    env: {
-      claude: normalizeEnvList(settings.env?.claude),
-      codex: normalizeEnvList(settings.env?.codex)
+    launchProfiles: {
+      claude: normalizeLaunchProfilesWithLegacyEnv(settings, "claude"),
+      codex: normalizeLaunchProfilesWithLegacyEnv(settings, "codex")
     },
     shortcuts: normalizeShortcutSettings(settings.shortcuts)
+  };
+}
+
+function normalizeLaunchProfilesWithLegacyEnv(settings: LegacyAgentSettings, provider: ProviderId): AgentLaunchProfile[] {
+  const profiles = normalizeLaunchProfiles(settings.launchProfiles?.[provider], provider);
+  if (profiles.length > 0) return profiles;
+
+  const legacyEnv = normalizeEnvList(settings.env?.[provider]);
+  if (legacyEnv.length === 0) return [];
+
+  return [legacyEnvProfile(provider, legacyEnv)];
+}
+
+function legacyEnvProfile(provider: ProviderId, env: AgentEnvironmentVariable[]): AgentLaunchProfile {
+  return {
+    id: `${provider}-default`,
+    provider,
+    name: `${provider === "claude" ? "Claude" : "Codex"} Default`,
+    enabled: true,
+    command: provider === "claude" ? "claude" : undefined,
+    args: provider === "claude" ? "--teammate-mode in-process --dangerously-skip-permissions" : undefined,
+    env
   };
 }
 
@@ -63,6 +100,31 @@ function normalizeEnvList(items: unknown): AgentEnvironmentVariable[] {
       enabled: item.enabled !== false
     }))
     .filter((item) => item.key.length > 0);
+}
+
+function normalizeLaunchProfiles(items: unknown, provider: ProviderId): AgentLaunchProfile[] {
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter((item): item is Partial<AgentLaunchProfile> => Boolean(item) && typeof item === "object")
+    .map((item, index) => {
+      const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : `${provider}-${index + 1}`;
+      const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : `${provider === "claude" ? "Claude" : "Codex"} ${index + 1}`;
+      const effort = ["low", "medium", "high", "max"].includes(String(item.effort)) ? item.effort : undefined;
+
+      return {
+        id,
+        provider,
+        name,
+        enabled: item.enabled !== false,
+        command: typeof item.command === "string" ? item.command.trim() : undefined,
+        args: typeof item.args === "string" ? item.args.trim() : undefined,
+        model: typeof item.model === "string" ? item.model.trim() : undefined,
+        effort,
+        env: normalizeEnvList(item.env)
+      };
+    })
+    .filter((item) => item.name.length > 0);
 }
 
 function normalizeShortcutSettings(items: unknown): AgentShortcutSettings {

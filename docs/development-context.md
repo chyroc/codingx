@@ -43,7 +43,7 @@ Main-process, preload, IPC, or Electron window changes require restarting Electr
 - `src/main/worktree.ts`: Local/new-worktree working directory resolution before an agent request runs.
 - `src/main/session-scanner.ts`: Local Codex and Claude session discovery plus transcript parsing.
 - `src/main/session-state-store.ts`: App-owned session UI state such as pinned, unread, running, archived, and custom names.
-- `src/main/settings-store.ts`: App settings, provider environment variables, and shortcut settings.
+- `src/main/settings-store.ts`: App settings, agent launch profiles, legacy settings migration, and shortcut settings.
 - `src/main/project-store.ts`: Persisted project directory list.
 - `src/shared/agent.ts`: Shared request, session, transcript, and settings types.
 - `src/preload.ts` and `src/preload-api.d.ts`: Renderer-safe API exposed as `window.codingx`.
@@ -55,7 +55,7 @@ Main-process, preload, IPC, or Electron window changes require restarting Electr
 The app owns these files under `~/\.codingx`:
 
 - `~/\.codingx/projects.json`: configured local project directories. The current workspace is included as a fallback project.
-- `~/\.codingx/agent-settings.json`: provider environment variables and keyboard shortcut bindings.
+- `~/\.codingx/agent-settings.json`: agent launch profiles and keyboard shortcut bindings.
 - `~/\.codingx/session-state.json`: app UI state for sessions. Keys are `${provider}:${sessionId}`.
 
 The app reads agent-owned session data from:
@@ -90,12 +90,13 @@ When adding renderer features, update both `src/preload.ts` and `src/preload-api
 
 - `provider`: `codex` or `claude`.
 - `prompt`, `cwd`, optional `sessionId`.
-- Model settings: `model`, `effort`.
+- Launch selection: `launchProfileId`, which points at a configured Claude or Codex launch profile.
+- Model settings: `model`, `effort`; launch profile values take precedence when a profile is selected.
 - Permission settings: `permissionMode`.
 - Run location: `runMode`, `branch`, `branchMode`.
-- Provider environment overrides: `env`.
+- Provider environment overrides: `env`, filled by the main process from the selected launch profile.
 
-Settings from `~/\.codingx/agent-settings.json` are merged into provider process env through `providerEnvFromSettings`. Only enabled variables with valid keys are passed to the adapter.
+Settings from `~/\.codingx/agent-settings.json` store multiple Claude and Codex launch profiles. Each profile owns its command, args, model, effort, and env. `providerEnvFromSettings` now derives process env only from the selected profile; old provider-level `env` entries are migrated into a default profile when settings are read.
 
 ## Permissions
 
@@ -208,7 +209,7 @@ Menu behavior should match Codex:
 Settings should use the Codex settings layout:
 
 - Left navigation list with sections.
-- `Environment` supports separate Claude and Codex environment variables, enabled flags, add/remove, and examples.
+- `Environment` supports multiple Claude and Codex launch profiles. Each profile has enabled state, command, args, model, effort, and its own enabled environment variables.
 - `Keyboard Shortcuts` supports search, editing bindings, clearing bindings, and applying shortcuts in the app.
 
 Shortcut changes must be persisted through `settings:update`; renderer-only changes are not enough.

@@ -49,20 +49,94 @@ function extractText(message: unknown): string {
   return "";
 }
 
+function parseShellArgs(value: string | undefined): string[] {
+  if (!value?.trim()) return [];
+  const args: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let escaping = false;
+
+  for (const char of value) {
+    if (escaping) {
+      current += char;
+      escaping = false;
+      continue;
+    }
+    if (char === "\\") {
+      escaping = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) {
+        quote = null;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (current) {
+        args.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += char;
+  }
+
+  if (escaping) current += "\\";
+  if (current) args.push(current);
+  return args;
+}
+
+function claudeExtraArgs(args: string | undefined): Record<string, string | null> | undefined {
+  const parsed = parseShellArgs(args);
+  if (parsed.length === 0) return undefined;
+
+  const extraArgs: Record<string, string | null> = {};
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item = parsed[index];
+    if (!item.startsWith("--")) continue;
+    const [rawKey, inlineValue] = item.slice(2).split("=", 2);
+    if (!rawKey) continue;
+    const next = parsed[index + 1];
+    if (inlineValue !== undefined) {
+      extraArgs[rawKey] = inlineValue;
+    } else if (next && !next.startsWith("--")) {
+      extraArgs[rawKey] = next;
+      index += 1;
+    } else {
+      extraArgs[rawKey] = null;
+    }
+  }
+
+  return Object.keys(extraArgs).length > 0 ? extraArgs : undefined;
+}
+
 export class ClaudeAgentAdapter implements AgentAdapter {
   async run(request: ChatRequest, emit: ChunkEmitter): Promise<ChatResult> {
     const sessionId = request.sessionId ?? randomUUID();
     let finalText = "";
+    const launchProfile = request.launchProfile;
+    const profileModel = launchProfile?.model?.trim() || undefined;
+    const profileCommand = launchProfile?.command?.trim() || undefined;
+    const profileExtraArgs = claudeExtraArgs(launchProfile?.args);
 
-    emit({ sessionId, provider: "claude", kind: "status", text: "Starting Claude Agent SDK" });
+    emit({ sessionId, provider: "claude", kind: "status", text: `Starting Claude Agent SDK${launchProfile ? ` (${launchProfile.name})` : ""}` });
 
     try {
       for await (const message of query({
         prompt: await claudePrompt(request),
         options: {
           cwd: request.cwd || process.cwd(),
-          model: request.model || undefined,
-          effort: request.effort || "medium",
+          model: profileModel || request.model || undefined,
+          effort: launchProfile?.effort || request.effort || "medium",
+          ...(profileCommand ? { pathToClaudeCodeExecutable: profileCommand } : {}),
+          ...(profileExtraArgs ? { extraArgs: profileExtraArgs } : {}),
           ...claudePermissionOptions(request.permissionMode),
           allowedTools: ["Read", "Grep", "Glob"],
           env: {

@@ -41,7 +41,7 @@ import {
   X,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, OpenTargetAppId, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentLaunchProfile, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, OpenTargetAppId, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -210,7 +210,7 @@ const openTargetOptions: OpenTargetOption[] = [
 ];
 
 const defaultAgentSettings: AgentSettings = {
-  env: {
+  launchProfiles: {
     claude: [],
     codex: []
   },
@@ -295,6 +295,7 @@ export function App() {
   const [codexSpeed, setCodexSpeed] = useState<CodexSpeed>("fast");
   const [claudeModel, setClaudeModel] = useState<ClaudeModelId>("default");
   const [claudeFast, setClaudeFast] = useState(false);
+  const [selectedLaunchProfiles, setSelectedLaunchProfiles] = useState<Record<ProviderId, string | null>>({ claude: null, codex: null });
   const [effort, setEffort] = useState<"low" | "medium" | "high" | "max">("high");
   const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>("full");
   const [runMode, setRunMode] = useState<AgentRunMode>("local");
@@ -337,6 +338,8 @@ export function App() {
   const unreadSessionKeysRef = useRef(new Set<string>());
 
   const activeProvider = providerCopy[provider];
+  const launchProfiles = agentSettings.launchProfiles;
+  const selectedLaunchProfile = selectedProfile(launchProfiles[provider], selectedLaunchProfiles[provider]);
   const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
   const projectOptions = useMemo(() => ensureCurrentProject(projects, cwd), [cwd, projects]);
 
@@ -1088,6 +1091,7 @@ export function App() {
         prompt: text,
         attachments: submittedAttachments,
         cwd,
+        launchProfileId: selectedLaunchProfile?.id,
         model: requestModel(provider, codexModel, claudeModel),
         effort,
         permissionMode,
@@ -1238,6 +1242,7 @@ export function App() {
                 branches={branches}
                 branchesLoading={branchesLoading}
                 claudeFast={claudeFast}
+                launchProfiles={launchProfiles}
                 claudeModel={claudeModel}
                 codexModel={codexModel}
                 codexSpeed={codexSpeed}
@@ -1260,6 +1265,7 @@ export function App() {
                 attachments={attachments}
                 provider={provider}
                 providerMenuOpen={providerMenuOpen}
+                selectedLaunchProfiles={selectedLaunchProfiles}
                 setBranchMenuOpen={(open) => {
                   setBranchMenuOpen(open);
                   setProjectMenuOpen(false);
@@ -1270,6 +1276,7 @@ export function App() {
                   setSessionMenu(null);
                 }}
                 setClaudeFast={setClaudeFast}
+                setSelectedLaunchProfile={(providerId, profileId) => setSelectedLaunchProfiles((current) => ({ ...current, [providerId]: profileId }))}
                 setClaudeModel={setClaudeModel}
                 setCodexModel={setCodexModel}
                 setCodexSpeed={setCodexSpeed}
@@ -1340,6 +1347,7 @@ export function App() {
                   branches={branches}
                   branchesLoading={branchesLoading}
                   claudeFast={claudeFast}
+                  launchProfiles={launchProfiles}
                   claudeModel={claudeModel}
                   codexModel={codexModel}
                   codexSpeed={codexSpeed}
@@ -1362,6 +1370,7 @@ export function App() {
                   attachments={attachments}
                   provider={provider}
                   providerMenuOpen={providerMenuOpen}
+                  selectedLaunchProfiles={selectedLaunchProfiles}
                   setBranchMenuOpen={(open) => {
                     setBranchMenuOpen(open);
                     setProjectMenuOpen(false);
@@ -1372,6 +1381,7 @@ export function App() {
                     setSessionMenu(null);
                   }}
                   setClaudeFast={setClaudeFast}
+                  setSelectedLaunchProfile={(providerId, profileId) => setSelectedLaunchProfiles((current) => ({ ...current, [providerId]: profileId }))}
                   setClaudeModel={setClaudeModel}
                   setCodexModel={setCodexModel}
                   setCodexSpeed={setCodexSpeed}
@@ -1436,6 +1446,7 @@ export function App() {
                   branches={branches}
                   branchesLoading={branchesLoading}
                   claudeFast={claudeFast}
+                  launchProfiles={launchProfiles}
                   claudeModel={claudeModel}
                   codexModel={codexModel}
                   codexSpeed={codexSpeed}
@@ -1458,6 +1469,7 @@ export function App() {
                   attachments={attachments}
                   provider={provider}
                   providerMenuOpen={providerMenuOpen}
+                  selectedLaunchProfiles={selectedLaunchProfiles}
                   setBranchMenuOpen={(open) => {
                     setBranchMenuOpen(open);
                     setProjectMenuOpen(false);
@@ -1468,6 +1480,7 @@ export function App() {
                     setSessionMenu(null);
                   }}
                   setClaudeFast={setClaudeFast}
+                  setSelectedLaunchProfile={(providerId, profileId) => setSelectedLaunchProfiles((current) => ({ ...current, [providerId]: profileId }))}
                   setClaudeModel={setClaudeModel}
                   setCodexModel={setCodexModel}
                   setCodexSpeed={setCodexSpeed}
@@ -2286,6 +2299,7 @@ function Composer({
   branches,
   branchesLoading,
   claudeFast,
+  launchProfiles,
   claudeModel,
   codexModel,
   codexSpeed,
@@ -2308,8 +2322,10 @@ function Composer({
   attachments,
   provider,
   providerMenuOpen,
+  selectedLaunchProfiles,
   setBranchMenuOpen,
   setClaudeFast,
+  setSelectedLaunchProfile,
   setClaudeModel,
   setCodexModel,
   setCodexSpeed,
@@ -2335,6 +2351,7 @@ function Composer({
   branches: BranchInfo[];
   branchesLoading: boolean;
   claudeFast: boolean;
+  launchProfiles: Record<ProviderId, AgentLaunchProfile[]>;
   claudeModel: ClaudeModelId;
   codexModel: CodexModelId;
   codexSpeed: CodexSpeed;
@@ -2357,8 +2374,10 @@ function Composer({
   attachments: ChatAttachment[];
   provider: ProviderId;
   providerMenuOpen: boolean;
+  selectedLaunchProfiles: Record<ProviderId, string | null>;
   setBranchMenuOpen: (open: boolean) => void;
   setClaudeFast: (fast: boolean) => void;
+  setSelectedLaunchProfile: (provider: ProviderId, profileId: string | null) => void;
   setClaudeModel: (model: ClaudeModelId) => void;
   setCodexModel: (model: CodexModelId) => void;
   setCodexSpeed: (speed: CodexSpeed) => void;
@@ -2377,7 +2396,8 @@ function Composer({
   compact?: boolean;
 }) {
   const [modelSubmenu, setModelSubmenu] = useState<ModelSubmenu>(null);
-  const displayModel = provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel);
+  const activeLaunchProfile = selectedProfile(launchProfiles[provider], selectedLaunchProfiles[provider]);
+  const displayModel = activeLaunchProfile?.name || (provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel));
   const displayEffort = effortLabel(effort);
   const permissionOption = permissionOptions.find((option) => option.value === permissionMode) ?? permissionOptions[2];
   const runModeOption = runModeOptions.find((option) => option.value === runMode) ?? runModeOptions[0];
@@ -2468,13 +2488,16 @@ function Composer({
         <ProviderMenu
           activeSubmenu={modelSubmenu}
           claudeFast={claudeFast}
+          launchProfiles={launchProfiles}
           claudeModel={claudeModel}
           codexModel={codexModel}
           codexSpeed={codexSpeed}
           effort={effort}
           provider={provider}
+          selectedLaunchProfiles={selectedLaunchProfiles}
           onProviderChange={onProviderChange}
           onSelectClaudeFast={setClaudeFast}
+          onSelectLaunchProfile={setSelectedLaunchProfile}
           onSelectClaudeModel={setClaudeModel}
           onSelectCodexModel={setCodexModel}
           onSelectCodexSpeed={setCodexSpeed}
@@ -2679,13 +2702,16 @@ function BranchMenu({
 function ProviderMenu({
   activeSubmenu,
   claudeFast,
+  launchProfiles,
   claudeModel,
   codexModel,
   codexSpeed,
   effort,
   provider,
+  selectedLaunchProfiles,
   onProviderChange,
   onSelectClaudeFast,
+  onSelectLaunchProfile,
   onSelectClaudeModel,
   onSelectCodexModel,
   onSelectCodexSpeed,
@@ -2694,13 +2720,16 @@ function ProviderMenu({
 }: {
   activeSubmenu: ModelSubmenu;
   claudeFast: boolean;
+  launchProfiles: Record<ProviderId, AgentLaunchProfile[]>;
   claudeModel: ClaudeModelId;
   codexModel: CodexModelId;
   codexSpeed: CodexSpeed;
   effort: "low" | "medium" | "high" | "max";
   provider: ProviderId;
+  selectedLaunchProfiles: Record<ProviderId, string | null>;
   onProviderChange: (provider: ProviderId) => void;
   onSelectClaudeFast: (fast: boolean) => void;
+  onSelectLaunchProfile: (provider: ProviderId, profileId: string | null) => void;
   onSelectClaudeModel: (model: ClaudeModelId) => void;
   onSelectCodexModel: (model: CodexModelId) => void;
   onSelectCodexSpeed: (speed: CodexSpeed) => void;
@@ -2708,6 +2737,8 @@ function ProviderMenu({
   onSubmenuChange: (submenu: ModelSubmenu) => void;
 }) {
   const providerSubmenu = provider === "codex" ? "codexModel" : "claudeModel";
+  const providerProfiles = enabledLaunchProfiles(launchProfiles[provider]);
+  const selectedProfileId = selectedProfile(providerProfiles, selectedLaunchProfiles[provider])?.id ?? null;
 
   return (
     <>
@@ -2786,12 +2817,24 @@ function ProviderMenu({
 
       {activeSubmenu === "codexModel" ? (
         <div className="floating-menu model-submenu codex-model-submenu">
+          <p className="menu-kicker">启动方式</p>
+          {providerProfiles.map((profile) => (
+            <button key={profile.id} title={profileSummary(profile)} type="button" onClick={() => onSelectLaunchProfile("codex", profile.id)}>
+              <Zap size={16} />
+              <span className="menu-copy">
+                <strong>{profile.name}</strong>
+                <small>{profile.model || profile.command || "Codex profile"}</small>
+              </span>
+              {selectedProfileId === profile.id ? <Check size={16} /> : null}
+            </button>
+          ))}
+          {providerProfiles.length > 0 ? <div className="menu-divider" /> : null}
           <p className="menu-kicker">模型</p>
           {codexModelOptions.map((option) => (
-            <button key={option.value} type="button" onClick={() => onSelectCodexModel(option.value)}>
+            <button key={option.value} type="button" onClick={() => { onSelectLaunchProfile("codex", null); onSelectCodexModel(option.value); }}>
               <Zap size={16} />
               <span>{option.label}</span>
-              {codexModel === option.value ? <Check size={16} /> : null}
+              {!selectedProfileId && codexModel === option.value ? <Check size={16} /> : null}
             </button>
           ))}
           <button type="button">
@@ -2820,12 +2863,24 @@ function ProviderMenu({
 
       {activeSubmenu === "claudeModel" ? (
         <div className="floating-menu model-submenu claude-model-submenu">
+          <p className="menu-kicker">启动方式</p>
+          {providerProfiles.map((profile) => (
+            <button key={profile.id} title={profileSummary(profile)} type="button" onClick={() => onSelectLaunchProfile("claude", profile.id)}>
+              <Bot size={16} />
+              <span className="menu-copy">
+                <strong>{profile.name}</strong>
+                <small>{profile.model || profile.command || "Claude profile"}</small>
+              </span>
+              {selectedProfileId === profile.id ? <Check size={16} /> : null}
+            </button>
+          ))}
+          {providerProfiles.length > 0 ? <div className="menu-divider" /> : null}
           <p className="menu-kicker">Claude 模型</p>
           {claudeModelOptions.map((option) => (
-            <button key={option.value} type="button" onClick={() => onSelectClaudeModel(option.value)}>
+            <button key={option.value} type="button" onClick={() => { onSelectLaunchProfile("claude", null); onSelectClaudeModel(option.value); }}>
               <Bot size={16} />
               <span>{option.label}</span>
-              {claudeModel === option.value ? <Check size={16} /> : null}
+              {!selectedProfileId && claudeModel === option.value ? <Check size={16} /> : null}
             </button>
           ))}
         </div>
@@ -2843,6 +2898,7 @@ function ChatDetailView({
   branches,
   branchesLoading,
   claudeFast,
+  launchProfiles,
   claudeModel,
   codexModel,
   codexSpeed,
@@ -2865,8 +2921,10 @@ function ChatDetailView({
   attachments,
   provider,
   providerMenuOpen,
+  selectedLaunchProfiles,
   setBranchMenuOpen,
   setClaudeFast,
+  setSelectedLaunchProfile,
   setClaudeModel,
   setCodexModel,
   setCodexSpeed,
@@ -2901,6 +2959,7 @@ function ChatDetailView({
   branches: BranchInfo[];
   branchesLoading: boolean;
   claudeFast: boolean;
+  launchProfiles: Record<ProviderId, AgentLaunchProfile[]>;
   claudeModel: ClaudeModelId;
   codexModel: CodexModelId;
   codexSpeed: CodexSpeed;
@@ -2923,8 +2982,10 @@ function ChatDetailView({
   attachments: ChatAttachment[];
   provider: ProviderId;
   providerMenuOpen: boolean;
+  selectedLaunchProfiles: Record<ProviderId, string | null>;
   setBranchMenuOpen: (open: boolean) => void;
   setClaudeFast: (fast: boolean) => void;
+  setSelectedLaunchProfile: (provider: ProviderId, profileId: string | null) => void;
   setClaudeModel: (model: ClaudeModelId) => void;
   setCodexModel: (model: CodexModelId) => void;
   setCodexSpeed: (speed: CodexSpeed) => void;
@@ -3042,6 +3103,7 @@ function ChatDetailView({
           branches={branches}
           branchesLoading={branchesLoading}
           claudeFast={claudeFast}
+          launchProfiles={launchProfiles}
           claudeModel={claudeModel}
           codexModel={codexModel}
           codexSpeed={codexSpeed}
@@ -3064,8 +3126,10 @@ function ChatDetailView({
           attachments={attachments}
           provider={provider}
           providerMenuOpen={providerMenuOpen}
+          selectedLaunchProfiles={selectedLaunchProfiles}
           setBranchMenuOpen={setBranchMenuOpen}
           setClaudeFast={setClaudeFast}
+          setSelectedLaunchProfile={setSelectedLaunchProfile}
           setClaudeModel={setClaudeModel}
           setCodexModel={setCodexModel}
           setCodexSpeed={setCodexSpeed}
@@ -3382,6 +3446,19 @@ function SessionSidePanel({ transcript }: { transcript: SessionTranscript | null
 function requestModel(provider: ProviderId, codexModel: CodexModelId, claudeModel: ClaudeModelId): string | undefined {
   if (provider === "codex") return codexModel;
   return claudeModel === "default" ? undefined : claudeModel;
+}
+
+function enabledLaunchProfiles(profiles: AgentLaunchProfile[] = []): AgentLaunchProfile[] {
+  return profiles.filter((profile) => profile.enabled);
+}
+
+function selectedProfile(profiles: AgentLaunchProfile[] = [], selectedId?: string | null): AgentLaunchProfile | undefined {
+  const enabled = enabledLaunchProfiles(profiles);
+  return enabled.find((profile) => profile.id === selectedId) ?? undefined;
+}
+
+function profileSummary(profile: AgentLaunchProfile): string {
+  return [profile.command, profile.args, profile.model].filter(Boolean).join(" ") || profile.name;
 }
 
 function preferredBranch(branches: BranchInfo[]): BranchInfo | null {
@@ -3830,13 +3907,41 @@ function isNoisyLiveStatus(text: string | undefined): boolean {
   return normalized.startsWith("{") && normalized.endsWith("}");
 }
 
-function normalizeRendererSettings(settings?: Partial<AgentSettings> | null): AgentSettings {
+type LegacyRendererAgentSettings = Partial<AgentSettings> & {
+  env?: Partial<Record<ProviderId, unknown>>;
+};
+
+function normalizeRendererSettings(settings?: LegacyRendererAgentSettings | null): AgentSettings {
   return {
-    env: {
-      claude: normalizeRendererEnv(settings?.env?.claude),
-      codex: normalizeRendererEnv(settings?.env?.codex)
+    launchProfiles: {
+      claude: normalizeRendererLaunchProfilesWithLegacyEnv(settings, "claude"),
+      codex: normalizeRendererLaunchProfilesWithLegacyEnv(settings, "codex")
     },
     shortcuts: normalizeRendererShortcuts(settings?.shortcuts)
+  };
+}
+
+function normalizeRendererLaunchProfilesWithLegacyEnv(settings: LegacyRendererAgentSettings | null | undefined, provider: ProviderId): AgentLaunchProfile[] {
+  const profiles = normalizeRendererLaunchProfiles(settings?.launchProfiles?.[provider], provider);
+  if (profiles.length > 0) return profiles;
+
+  const legacyEnv = normalizeRendererEnv(settings?.env?.[provider]);
+  if (legacyEnv.length === 0) return [];
+
+  return [createLegacyRendererProfile(provider, legacyEnv)];
+}
+
+function createLegacyRendererProfile(provider: ProviderId, env: AgentEnvironmentVariable[]): AgentLaunchProfile {
+  return {
+    id: `${provider}-default`,
+    provider,
+    name: `${provider === "claude" ? "Claude" : "Codex"} Default`,
+    enabled: true,
+    command: provider === "claude" ? "claude" : "",
+    args: provider === "claude" ? "--teammate-mode in-process --dangerously-skip-permissions" : "",
+    model: "",
+    effort: undefined,
+    env
   };
 }
 
@@ -3851,6 +3956,24 @@ function normalizeRendererEnv(items: unknown): AgentEnvironmentVariable[] {
       enabled: item.enabled !== false
     }))
     .filter((item) => item.key.trim() || item.value.trim());
+}
+
+function normalizeRendererLaunchProfiles(items: unknown, provider: ProviderId): AgentLaunchProfile[] {
+  if (!Array.isArray(items)) return [];
+
+  return items
+    .filter((item): item is Partial<AgentLaunchProfile> => Boolean(item) && typeof item === "object")
+    .map((item, index) => ({
+      id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : `${provider}-${index + 1}`,
+      provider,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : `${provider === "claude" ? "Claude" : "Codex"} ${index + 1}`,
+      enabled: item.enabled !== false,
+      command: typeof item.command === "string" ? item.command : "",
+      args: typeof item.args === "string" ? item.args : "",
+      model: typeof item.model === "string" ? item.model : "",
+      effort: ["low", "medium", "high", "max"].includes(String(item.effort)) ? item.effort : undefined,
+      env: normalizeRendererEnv(item.env)
+    }));
 }
 
 function normalizeRendererShortcuts(items: unknown): AgentShortcutSettings {
@@ -4192,32 +4315,68 @@ function EnvironmentSettings({
     setSettings(normalizeRendererSettings(initialSettings));
   }, [initialSettings]);
 
-  const updateEnv = (provider: ProviderId, index: number, patch: Partial<AgentEnvironmentVariable>) => {
+  const addLaunchProfile = (provider: ProviderId) => {
     setSettings((current) => ({
       ...current,
-      env: {
-        ...current.env,
-        [provider]: current.env[provider].map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item))
+      launchProfiles: {
+        ...current.launchProfiles,
+        [provider]: [...current.launchProfiles[provider], createLaunchProfile(provider, current.launchProfiles[provider].length)]
       }
     }));
   };
 
-  const addEnv = (provider: ProviderId, key = "") => {
+  const updateLaunchProfile = (provider: ProviderId, profileId: string, patch: Partial<AgentLaunchProfile>) => {
     setSettings((current) => ({
       ...current,
-      env: {
-        ...current.env,
-        [provider]: [...current.env[provider], { key, value: "", enabled: true }]
+      launchProfiles: {
+        ...current.launchProfiles,
+        [provider]: current.launchProfiles[provider].map((profile) => (profile.id === profileId ? { ...profile, ...patch } : profile))
       }
     }));
   };
 
-  const removeEnv = (provider: ProviderId, index: number) => {
+  const removeLaunchProfile = (provider: ProviderId, profileId: string) => {
     setSettings((current) => ({
       ...current,
-      env: {
-        ...current.env,
-        [provider]: current.env[provider].filter((_, itemIndex) => itemIndex !== index)
+      launchProfiles: {
+        ...current.launchProfiles,
+        [provider]: current.launchProfiles[provider].filter((profile) => profile.id !== profileId)
+      }
+    }));
+  };
+
+  const addProfileEnv = (provider: ProviderId, profileId: string, key = "") => {
+    setSettings((current) => ({
+      ...current,
+      launchProfiles: {
+        ...current.launchProfiles,
+        [provider]: current.launchProfiles[provider].map((profile) =>
+          profile.id === profileId ? { ...profile, env: [...profile.env, { key, value: "", enabled: true }] } : profile
+        )
+      }
+    }));
+  };
+
+  const updateProfileEnv = (provider: ProviderId, profileId: string, index: number, patch: Partial<AgentEnvironmentVariable>) => {
+    setSettings((current) => ({
+      ...current,
+      launchProfiles: {
+        ...current.launchProfiles,
+        [provider]: current.launchProfiles[provider].map((profile) =>
+          profile.id === profileId ? { ...profile, env: profile.env.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)) } : profile
+        )
+      }
+    }));
+  };
+
+  const removeProfileEnv = (provider: ProviderId, profileId: string, index: number) => {
+    setSettings((current) => ({
+      ...current,
+      launchProfiles: {
+        ...current.launchProfiles,
+        [provider]: current.launchProfiles[provider].map((profile) =>
+          profile.id === profileId ? { ...profile, env: profile.env.filter((_, itemIndex) => itemIndex !== index) } : profile
+        )
       }
     }));
   };
@@ -4233,7 +4392,7 @@ function EnvironmentSettings({
       const saved = normalizeRendererSettings(await window.codingx.updateSettings(settings));
       setSettings(saved);
       onSettingsChange(saved);
-      setStatus("已保存。新的对话会使用这些环境变量。");
+      setStatus("已保存。新的对话会使用这些启动配置。");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -4243,8 +4402,8 @@ function EnvironmentSettings({
     <>
       <h2>环境</h2>
       <section className="settings-group no-card env-intro">
-        <h3>Agent 环境变量</h3>
-        <p>按来源分别配置启动环境，用于切换不同的 Claude 或 Codex server、网关和 token。</p>
+        <h3>Agent 启动方式</h3>
+        <p>每个启动方式包含命令、参数、模型、effort 和专属环境变量；模型选择器中可以直接选择不同的 Claude 或 Codex profile。</p>
         <div className="env-toolbar">
           <span>{status}</span>
           <button type="button" onClick={save}>
@@ -4253,92 +4412,148 @@ function EnvironmentSettings({
         </div>
       </section>
 
-      <EnvProviderCard
+      <LaunchProfileProviderCard
         provider="claude"
-        title="Claude"
-        description="会注入到 Claude Agent SDK 的 query 环境中。"
-        examples={["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]}
-        variables={settings.env.claude}
-        onAdd={addEnv}
-        onRemove={removeEnv}
-        onUpdate={updateEnv}
+        title="Claude 启动方式"
+        description="每个 profile 可以配置命令、Claude Code 参数、模型、effort 和专属环境变量。"
+        profiles={settings.launchProfiles.claude}
+        envExamples={["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL"]}
+        onAddProfile={addLaunchProfile}
+        onRemoveProfile={removeLaunchProfile}
+        onUpdateProfile={updateLaunchProfile}
+        onAddEnv={addProfileEnv}
+        onRemoveEnv={removeProfileEnv}
+        onUpdateEnv={updateProfileEnv}
       />
-      <EnvProviderCard
+      <LaunchProfileProviderCard
         provider="codex"
-        title="Codex"
-        description="会注入到 Codex app-server 子进程环境中；变更后新对话会重启 app-server。"
-        examples={["OPENAI_BASE_URL", "OPENAI_API_KEY"]}
-        variables={settings.env.codex}
-        onAdd={addEnv}
-        onRemove={removeEnv}
-        onUpdate={updateEnv}
+        title="Codex 启动方式"
+        description="每个 profile 可以配置 codex 命令、app-server 前置参数、模型、effort 和专属环境变量。"
+        profiles={settings.launchProfiles.codex}
+        envExamples={["OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_HOME"]}
+        onAddProfile={addLaunchProfile}
+        onRemoveProfile={removeLaunchProfile}
+        onUpdateProfile={updateLaunchProfile}
+        onAddEnv={addProfileEnv}
+        onRemoveEnv={removeProfileEnv}
+        onUpdateEnv={updateProfileEnv}
       />
     </>
   );
 }
 
-function EnvProviderCard({
+function LaunchProfileProviderCard({
   description,
-  examples,
+  envExamples,
+  profiles,
   provider,
   title,
-  variables,
-  onAdd,
-  onRemove,
-  onUpdate
+  onAddEnv,
+  onAddProfile,
+  onRemoveEnv,
+  onRemoveProfile,
+  onUpdateEnv,
+  onUpdateProfile
 }: {
   description: string;
-  examples: string[];
+  envExamples: string[];
+  profiles: AgentLaunchProfile[];
   provider: ProviderId;
   title: string;
-  variables: AgentEnvironmentVariable[];
-  onAdd: (provider: ProviderId, key?: string) => void;
-  onRemove: (provider: ProviderId, index: number) => void;
-  onUpdate: (provider: ProviderId, index: number, patch: Partial<AgentEnvironmentVariable>) => void;
+  onAddEnv: (provider: ProviderId, profileId: string, key?: string) => void;
+  onAddProfile: (provider: ProviderId) => void;
+  onRemoveEnv: (provider: ProviderId, profileId: string, index: number) => void;
+  onRemoveProfile: (provider: ProviderId, profileId: string) => void;
+  onUpdateEnv: (provider: ProviderId, profileId: string, index: number, patch: Partial<AgentEnvironmentVariable>) => void;
+  onUpdateProfile: (provider: ProviderId, profileId: string, patch: Partial<AgentLaunchProfile>) => void;
 }) {
   return (
-    <section className="settings-group env-card">
+    <section className="settings-group launch-profile-group">
       <div className="env-card-header">
         <span>
           <strong>{title}</strong>
           <small>{description}</small>
         </span>
-        <button type="button" onClick={() => onAdd(provider)}>
+        <button type="button" onClick={() => onAddProfile(provider)}>
           <Plus size={16} />
-          添加变量
+          添加启动方式
         </button>
       </div>
-      <div className="env-examples">
-        {examples.map((example) => (
-          <button key={example} type="button" onClick={() => onAdd(provider, example)}>
-            {example}
-          </button>
-        ))}
-      </div>
-      <div className="env-table">
-        {variables.length === 0 ? <p>暂无环境变量</p> : null}
-        {variables.map((variable, index) => (
-          <div className="env-row" key={`${provider}-${index}`}>
-            <button className={`switch ${variable.enabled ? "on" : ""}`} aria-label={`${variable.key || title} enabled`} type="button" onClick={() => onUpdate(provider, index, { enabled: !variable.enabled })}>
-              <span />
-            </button>
-            <input aria-label="变量名" value={variable.key} onChange={(event) => onUpdate(provider, index, { key: event.target.value })} placeholder="KEY" />
-            <input
-              aria-label="变量值"
-              type={isSecretEnvKey(variable.key) ? "password" : "text"}
-              value={variable.value}
-              onChange={(event) => onUpdate(provider, index, { value: event.target.value })}
-              placeholder="value"
-              spellCheck={false}
-            />
-            <button className="env-remove" type="button" onClick={() => onRemove(provider, index)}>
-              删除
-            </button>
-          </div>
+      <div className="launch-profile-list">
+        {profiles.length === 0 ? <p>暂无启动方式；未选择 profile 时会使用默认本地启动。</p> : null}
+        {profiles.map((profile) => (
+          <section className="launch-profile" key={profile.id}>
+            <div className="launch-profile-main">
+              <button className={`switch ${profile.enabled ? "on" : ""}`} aria-label={`${profile.name} enabled`} type="button" onClick={() => onUpdateProfile(provider, profile.id, { enabled: !profile.enabled })}>
+                <span />
+              </button>
+              <input aria-label="启动方式名称" value={profile.name} onChange={(event) => onUpdateProfile(provider, profile.id, { name: event.target.value })} placeholder={`${provider === "claude" ? "Claude" : "Codex"} profile`} />
+              <input aria-label="命令" value={profile.command || ""} onChange={(event) => onUpdateProfile(provider, profile.id, { command: event.target.value })} placeholder={provider === "claude" ? "claude" : "node_modules/.bin/codex"} spellCheck={false} />
+              <button className="env-remove" type="button" onClick={() => onRemoveProfile(provider, profile.id)}>
+                删除
+              </button>
+            </div>
+            <div className="launch-profile-options">
+              <input aria-label="启动参数" value={profile.args || ""} onChange={(event) => onUpdateProfile(provider, profile.id, { args: event.target.value })} placeholder={provider === "claude" ? "--teammate-mode in-process --dangerously-skip-permissions" : "额外参数，会放在 app-server 之前"} spellCheck={false} />
+              <input aria-label="模型" value={profile.model || ""} onChange={(event) => onUpdateProfile(provider, profile.id, { model: event.target.value })} placeholder={provider === "claude" ? "ANTHROPIC_MODEL 或 Claude model" : "gpt-5.5"} spellCheck={false} />
+              <select aria-label="effort" value={profile.effort || ""} onChange={(event) => onUpdateProfile(provider, profile.id, { effort: event.target.value ? (event.target.value as AgentLaunchProfile["effort"]) : undefined })}>
+                <option value="">默认 effort</option>
+                {effortOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="env-examples launch-profile-examples">
+              {envExamples.map((example) => (
+                <button key={example} type="button" onClick={() => onAddEnv(provider, profile.id, example)}>
+                  {example}
+                </button>
+              ))}
+              <button type="button" onClick={() => onAddEnv(provider, profile.id)}>
+                自定义变量
+              </button>
+            </div>
+            <div className="env-table launch-profile-env-table">
+              {profile.env.length === 0 ? <p>暂无专属环境变量</p> : null}
+              {profile.env.map((variable, index) => (
+                <div className="env-row" key={`${profile.id}-${index}`}>
+                  <button className={`switch ${variable.enabled ? "on" : ""}`} aria-label={`${variable.key || profile.name} enabled`} type="button" onClick={() => onUpdateEnv(provider, profile.id, index, { enabled: !variable.enabled })}>
+                    <span />
+                  </button>
+                  <input aria-label="变量名" value={variable.key} onChange={(event) => onUpdateEnv(provider, profile.id, index, { key: event.target.value })} placeholder="KEY" />
+                  <input
+                    aria-label="变量值"
+                    type={isSecretEnvKey(variable.key) ? "password" : "text"}
+                    value={variable.value}
+                    onChange={(event) => onUpdateEnv(provider, profile.id, index, { value: event.target.value })}
+                    placeholder="value"
+                    spellCheck={false}
+                  />
+                  <button className="env-remove" type="button" onClick={() => onRemoveEnv(provider, profile.id, index)}>
+                    删除
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
         ))}
       </div>
     </section>
   );
+}
+
+function createLaunchProfile(provider: ProviderId, index: number): AgentLaunchProfile {
+  return {
+    id: `${provider}-${Date.now().toString(36)}-${index + 1}`,
+    provider,
+    name: `${provider === "claude" ? "Claude" : "Codex"} ${index + 1}`,
+    enabled: true,
+    command: provider === "claude" ? "claude" : "",
+    args: provider === "claude" ? "--teammate-mode in-process --dangerously-skip-permissions" : "",
+    model: "",
+    effort: undefined,
+    env: []
+  };
 }
 
 function PlaceholderSettings({ title }: { title: string }) {

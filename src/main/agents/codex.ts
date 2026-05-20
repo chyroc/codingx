@@ -60,6 +60,50 @@ function codexPermissionParams(permissionMode: AgentPermissionMode | undefined, 
   };
 }
 
+function parseShellArgs(value: string | undefined): string[] {
+  if (!value?.trim()) return [];
+  const args: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  let escaping = false;
+
+  for (const char of value) {
+    if (escaping) {
+      current += char;
+      escaping = false;
+      continue;
+    }
+    if (char === "\\") {
+      escaping = true;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) {
+        quote = null;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (current) {
+        args.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += char;
+  }
+
+  if (escaping) current += "\\";
+  if (current) args.push(current);
+  return args;
+}
+
 class CodexAppServerClient {
   private process?: ChildProcessWithoutNullStreams;
   private nextId = 1;
@@ -69,10 +113,13 @@ class CodexAppServerClient {
   private activeSessionId?: string;
   private envSignature = "";
 
-  async ensureStarted(emit: ChunkEmitter, sessionId: string, envOverrides: Record<string, string> = {}): Promise<void> {
+  async ensureStarted(emit: ChunkEmitter, sessionId: string, request: ChatRequest, envOverrides: Record<string, string> = {}): Promise<void> {
     this.streamEmitter = emit;
     this.activeSessionId = sessionId;
-    const nextEnvSignature = stableEnvSignature(envOverrides);
+    const launchProfile = request.launchProfile;
+    const command = launchProfile?.command?.trim() || join(process.cwd(), "node_modules", ".bin", "codex");
+    const args = [...parseShellArgs(launchProfile?.args), "app-server", "--listen", "stdio://"];
+    const nextEnvSignature = stableEnvSignature(envOverrides, command, args);
 
     if (this.process && this.envSignature !== nextEnvSignature) {
       this.process.kill();
@@ -81,7 +128,7 @@ class CodexAppServerClient {
     }
 
     if (!this.process) {
-      const child = spawn(join(process.cwd(), "node_modules", ".bin", "codex"), ["app-server", "--listen", "stdio://"], {
+      const child = spawn(command, args, {
         cwd: process.cwd(),
         env: {
           ...process.env,
@@ -126,8 +173,9 @@ class CodexAppServerClient {
   async startThread(request: ChatRequest): Promise<string> {
     const cwd = request.cwd || process.cwd();
     const permissions = codexPermissionParams(request.permissionMode, cwd, attachmentRootDirs(request));
+    const model = request.launchProfile?.model?.trim() || request.model || undefined;
     const response = await this.request("thread/start", {
-      model: request.model || undefined,
+      model,
       cwd,
       approvalPolicy: permissions.approvalPolicy,
       sandbox: permissions.threadSandbox,
@@ -142,14 +190,16 @@ class CodexAppServerClient {
   async startTurn(threadId: string, request: ChatRequest): Promise<void> {
     const cwd = request.cwd || process.cwd();
     const permissions = codexPermissionParams(request.permissionMode, cwd, attachmentRootDirs(request));
+    const model = request.launchProfile?.model?.trim() || request.model || undefined;
+    const effort = request.launchProfile?.effort || request.effort || "medium";
     await this.request("turn/start", {
       threadId,
       input: codexTurnInput(request),
       cwd,
       approvalPolicy: permissions.approvalPolicy,
       sandboxPolicy: permissions.sandboxPolicy,
-      model: request.model || undefined,
-      effort: request.effort === "max" ? "high" : request.effort || "medium",
+      model,
+      effort: effort === "max" ? "high" : effort,
       personality: "pragmatic"
     });
   }
@@ -295,8 +345,8 @@ export class CodexAgentAdapter implements AgentAdapter {
     };
 
     try {
-      emit({ sessionId, provider: "codex", kind: "status", text: "Starting Codex app-server" });
-      await codexClient.ensureStarted(collectingEmitter, sessionId, request.env);
+      emit({ sessionId, provider: "codex", kind: "status", text: `Starting Codex app-server${request.launchProfile ? ` (${request.launchProfile.name})` : ""}` });
+      await codexClient.ensureStarted(collectingEmitter, sessionId, request, request.env);
       const threadId = await codexClient.startThread(request);
       emit({ sessionId, provider: "codex", kind: "status", text: `Codex thread ${threadId}` });
       return await new Promise<ChatResult>((resolve) => {
@@ -349,9 +399,12 @@ function codexTurnInput(request: ChatRequest): CodexTurnInput {
   return input;
 }
 
-function stableEnvSignature(env: Record<string, string> = {}): string {
-  return Object.keys(env)
+function stableEnvSignature(env: Record<string, string> = {}, command = "", args: string[] = []): string {
+  return [
+    `command=${command}`,
+    `args=${args.join("\u0000")}`,
+    ...Object.keys(env)
     .sort()
     .map((key) => `${key}=${env[key]}`)
-    .join("\n");
+  ].join("\n");
 }
