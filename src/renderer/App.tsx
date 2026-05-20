@@ -116,9 +116,10 @@ type SessionMenuAnchor = {
 const SIDEBAR_WIDTH_STORAGE_KEY = "codingx:sidebar-width";
 const OPEN_TARGET_STORAGE_KEY = "codingx:open-target-app";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "codingx:sidebar-collapsed";
-const SIDEBAR_DEFAULT_WIDTH = 348;
-const SIDEBAR_MIN_WIDTH = 260;
-const SIDEBAR_MAX_WIDTH = 520;
+const SIDEBAR_DEFAULT_WIDTH = 430;
+const SIDEBAR_LEGACY_DEFAULT_WIDTH = 348;
+const SIDEBAR_MIN_WIDTH = 300;
+const SIDEBAR_MAX_WIDTH = 560;
 const TOOL_GROUP_COLLAPSE_THRESHOLD = 3;
 
 function clampSidebarWidth(width: number): number {
@@ -129,6 +130,7 @@ function readStoredSidebarWidth(): number {
   if (typeof window === "undefined") return SIDEBAR_DEFAULT_WIDTH;
 
   const storedWidth = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+  if (Number.isFinite(storedWidth) && storedWidth <= SIDEBAR_LEGACY_DEFAULT_WIDTH) return SIDEBAR_DEFAULT_WIDTH;
   return Number.isFinite(storedWidth) ? clampSidebarWidth(storedWidth) : SIDEBAR_DEFAULT_WIDTH;
 }
 
@@ -1972,19 +1974,17 @@ function ConversationRow({
         }
       }}
     >
-      {item.pinned ? (
-        <button
-          aria-label="取消置顶"
-          className="conversation-pin-button"
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onPatch(item, { pinned: false });
-          }}
-        >
-          <Pin size={12} />
-        </button>
-      ) : null}
+      <button
+        aria-label={item.pinned ? "取消置顶" : "置顶"}
+        className="conversation-pin-button"
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onPatch(item, { pinned: !item.pinned });
+        }}
+      >
+        <Pin size={15} />
+      </button>
       <span className="conversation-title">{sessionTitle(item)}</span>
       <span className="conversation-spacer" />
       {item.running ? (
