@@ -2285,9 +2285,6 @@ function TopBar({
             ))}
           </div>
         ) : null}
-        <button className="icon-button" aria-label="Terminal" type="button">
-          <TerminalSquare size={16} />
-        </button>
         <button className={`icon-button ${detailsOpen ? "active" : ""}`} aria-label="Conversation details" type="button" onClick={onDetailsToggle}>
           <Info size={16} />
         </button>
@@ -2414,6 +2411,8 @@ function Composer({
   compact?: boolean;
 }) {
   const [modelSubmenu, setModelSubmenu] = useState<ModelSubmenu>(null);
+  const isComposingRef = useRef(false);
+  const lastCompositionEndAtRef = useRef(0);
   const activeLaunchProfile = selectedProfile(launchProfiles[provider], selectedLaunchProfiles[provider]);
   const displayModel = activeLaunchProfile?.name || (provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel));
   const displayEffort = effortLabel(effort);
@@ -2432,9 +2431,23 @@ function Composer({
         placeholder={compact ? "要求后续变更" : "可向 Codex 询问任何事。输入 @ 使用插件或提及文件"}
         value={prompt}
         onChange={(event) => setPrompt(event.target.value)}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+        }}
+        onCompositionEnd={() => {
+          isComposingRef.current = false;
+          lastCompositionEndAtRef.current = Date.now();
+        }}
         onPaste={(event) => void onPasteAttachments(event)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey) {
+            if (isComposingInputEvent(event, isComposingRef.current)) {
+              return;
+            }
+            if (wasRecentCompositionEnd(lastCompositionEndAtRef.current)) {
+              event.preventDefault();
+              return;
+            }
             event.preventDefault();
             submit();
           }
@@ -2534,6 +2547,15 @@ function Composer({
       ) : null}
     </form>
   );
+}
+
+function isComposingInputEvent(event: ReactKeyboardEvent<HTMLTextAreaElement>, isComposing: boolean): boolean {
+  const nativeEvent = event.nativeEvent as KeyboardEvent & { isComposing?: boolean; keyCode?: number };
+  return isComposing || nativeEvent.isComposing === true || nativeEvent.keyCode === 229;
+}
+
+function wasRecentCompositionEnd(lastCompositionEndAt: number): boolean {
+  return Date.now() - lastCompositionEndAt < 100;
 }
 
 function AttachmentTray({ attachments, onRemove }: { attachments: ChatAttachment[]; onRemove: (attachmentId: string) => void }) {
@@ -3847,6 +3869,10 @@ function cleanDisplayText(text: string): string {
     .replace(/::git-[a-z-]+\{[^}]*\}/g, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function formatAnswerText(text: string): ReactNode {
+  return renderInlineText(cleanDisplayText(stripMemoryCitations(text)));
 }
 
 function startCaseSkillName(name: string): string {
