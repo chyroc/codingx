@@ -349,7 +349,7 @@ async function listGitBranches(cwd: string): Promise<BranchInfo[]> {
     const hasWorkingChanges = String(statusOutput).trim().length > 0;
     const localBranches = prioritizeCurrentBranch(parseGitBranchLines(String(localOutput)), currentBranch);
     const remoteBranches = parseGitBranchLines(String(remoteOutput))
-      .filter((branch) => !branch.includes(" -> ") && !branch.endsWith("/HEAD"))
+      .filter((branch) => branch.includes("/") && !branch.includes(" -> ") && !branch.endsWith("/HEAD"))
       .sort((left, right) => left.localeCompare(right));
     const branches: BranchInfo[] = [];
 
@@ -392,7 +392,7 @@ function parseGitBranchLines(output: string): string[] {
   return output
     .split("\n")
     .map((branch) => branch.trim())
-    .filter(Boolean);
+    .filter((branch) => branch.length > 0 && branch !== "(no branch)");
 }
 
 function prioritizeCurrentBranch(branches: string[], currentBranch: string): string[] {
