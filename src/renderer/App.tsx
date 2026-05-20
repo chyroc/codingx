@@ -86,6 +86,24 @@ type OpenableFile = {
   line?: number;
   column?: number;
 };
+type MarkdownRenderOptions = {
+  onOpenFile?: (file: OpenableFile) => void;
+  openTargetApp?: OpenTargetAppId;
+  showDocumentLinks?: boolean;
+};
+type MarkdownBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "code"; language: string; code: string };
+type DocumentLink = OpenableFile & {
+  name: string;
+  extension: string;
+};
+type MemoryCitationEntry = {
+  file: string;
+  range: string;
+  note: string;
+};
 type ToolStackEntry =
   | { type: "item"; item: SessionItem }
   | { type: "group"; id: string; items: SessionItem[] };
@@ -3275,7 +3293,7 @@ const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFil
 
       {finalAnswer ? (
         <section className="assistant-answer-block">
-          <div className="assistant-answer-text">{formatAnswerText(finalAnswer)}</div>
+          <MarkdownContent className="assistant-answer-text" text={finalAnswer} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
           <div className="answer-actions">
             <button aria-label="复制回复" title="复制回复" type="button" onClick={() => copyToClipboard(finalAnswer)}>
               <Clipboard size={15} />
@@ -3336,7 +3354,7 @@ const ToolTraceItem = memo(function ToolTraceItem({ item, onOpenFile, openTarget
   if (isNarration) {
     return (
       <div className="tool-trace-text">
-        {formatAnswerText(item.text || "")}
+        <MarkdownContent text={item.text || ""} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
         {timestamp ? <span className="tool-trace-text-time">{timestamp}</span> : null}
       </div>
     );
@@ -3384,7 +3402,7 @@ const ToolTraceItem = memo(function ToolTraceItem({ item, onOpenFile, openTarget
       </summary>
       <div className="tool-trace-body">
         <FileChangeList files={fileEntries} onOpenFile={onOpenFile} openTargetApp={openTargetApp} />
-        {item.text ? <div className="tool-trace-body-text">{formatAnswerText(item.text)}</div> : null}
+        {item.text ? <MarkdownContent className="tool-trace-body-text" text={item.text} onOpenFile={onOpenFile} openTargetApp={openTargetApp} /> : null}
         {item.input ? (
           <pre>
             <span>输入</span>
@@ -3561,28 +3579,144 @@ function organizeSessions(sessions: LocalSession[], organizeMode: SidebarOrganiz
   return orderedGroups.flatMap(([, projectSessions]) => projectSessions);
 }
 
-function formatAnswerText(text: string) {
-  const displayText = cleanDisplayText(text);
-  return displayText.split(/\n{2,}/).map((block, index) => {
-    const trimmed = block.trim();
-    if (!trimmed) return null;
-    if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {
-      const items = trimmed.split("\n").filter(Boolean);
-      return (
-        <ul key={index}>
-          {items.map((item, itemIndex) => (
-            <li key={itemIndex}>{renderInlineText(item.replace(/^[-*•]\s*/, ""))}</li>
-          ))}
-        </ul>
-      );
-    }
-    return <p key={index}>{renderInlineText(trimmed)}</p>;
-  });
+function MarkdownContent({ className, onOpenFile, openTargetApp, showDocumentLinks = true, text }: MarkdownRenderOptions & { className?: string; text: string }) {
+  const memoryCitations = extractMemoryCitations(text);
+  const displayText = cleanDisplayText(stripMemoryCitations(text));
+  const blocks = parseMarkdownBlocks(displayText);
+  const documentLinks = showDocumentLinks ? extractDocumentLinks(displayText) : [];
+
+  if (blocks.length === 0 && documentLinks.length === 0 && memoryCitations.length === 0) return null;
+
+  return (
+    <div className={className ?? "markdown-content"}>
+      {blocks.map((block, index) => renderMarkdownBlock(block, index, { onOpenFile, openTargetApp, showDocumentLinks }))}
+      {memoryCitations.length > 0 ? <MemoryCitationBlock entries={memoryCitations} /> : null}
+      {documentLinks.length > 0 ? <DocumentLinkCards links={documentLinks} onOpenFile={onOpenFile} openTargetApp={openTargetApp} /> : null}
+    </div>
+  );
 }
 
-function renderInlineText(text: string) {
+function MemoryCitationBlock({ entries }: { entries: MemoryCitationEntry[] }) {
+  const [open, setOpen] = useState(false);
+  if (entries.length === 0) return null;
+
+  return (
+    <div className={`memory-citation-block ${open ? "open" : ""}`}>
+      <button className="memory-citation-toggle" type="button" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        <span>{entries.length} 条记忆引用</span>
+      </button>
+      {open ? (
+        <div className="memory-citation-list">
+          {entries.map((entry, index) => (
+            <div className="memory-citation-entry" key={`${entry.file}:${entry.range}:${index}`}>
+              <p><strong>{entry.file}</strong>{entry.range ? <span>{entry.range} 行</span> : null}</p>
+              {entry.note ? <small>{entry.note}</small> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function renderMarkdownBlock(block: MarkdownBlock, index: number, options: MarkdownRenderOptions): ReactNode {
+  if (block.type === "code") {
+    return (
+      <div className="detail-message-card" key={index}>
+        {block.language ? <div className="code-pill">{block.language}</div> : null}
+        {options.onOpenFile ? (
+          <button aria-label="复制代码" title="复制代码" type="button" onClick={() => copyToClipboard(block.code)}>
+            <Clipboard size={15} />
+          </button>
+        ) : null}
+        <pre>{block.code}</pre>
+      </div>
+    );
+  }
+
+  if (block.type === "list") {
+    return (
+      <ul key={index}>
+        {block.items.map((item, itemIndex) => (
+          <li key={itemIndex}>{renderInlineText(item, options)}</li>
+        ))}
+      </ul>
+    );
+  }
+
+  return <p key={index}>{renderInlineText(block.text, options)}</p>;
+}
+
+function parseMarkdownBlocks(text: string): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = [];
+  const lines = text.split("\n");
+  let paragraph: string[] = [];
+  let listItems: string[] = [];
+  let codeLines: string[] | null = null;
+  let codeLanguage = "";
+
+  const flushParagraph = () => {
+    if (paragraph.length === 0) return;
+    blocks.push({ type: "paragraph", text: paragraph.join("\n").trim() });
+    paragraph = [];
+  };
+
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    blocks.push({ type: "list", items: listItems });
+    listItems = [];
+  };
+
+  for (const line of lines) {
+    const fence = line.match(/^```\s*([^`]*)\s*$/);
+    if (fence) {
+      if (codeLines) {
+        blocks.push({ type: "code", language: codeLanguage, code: codeLines.join("\n").replace(/\n+$/, "") });
+        codeLines = null;
+        codeLanguage = "";
+      } else {
+        flushParagraph();
+        flushList();
+        codeLines = [];
+        codeLanguage = fence[1]?.trim() || "";
+      }
+      continue;
+    }
+
+    if (codeLines) {
+      codeLines.push(line);
+      continue;
+    }
+
+    const listMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+    if (listMatch) {
+      flushParagraph();
+      listItems.push(listMatch[1]);
+      continue;
+    }
+
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    flushList();
+    paragraph.push(line);
+  }
+
+  if (codeLines) {
+    blocks.push({ type: "code", language: codeLanguage, code: codeLines.join("\n").replace(/\n+$/, "") });
+  }
+  flushParagraph();
+  flushList();
+  return blocks;
+}
+
+function renderInlineText(text: string, options: MarkdownRenderOptions = {}) {
   const nodes: ReactNode[] = [];
-  const pattern = /(`[^`]+`)|\[\$([^\]]+)\]\(([^)]+)\)/g;
+  const pattern = /(`[^`]+`)|(\*\*([^*]+)\*\*)|\[\$([^\]]+)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -3594,19 +3728,116 @@ function renderInlineText(text: string) {
           {match[1].slice(1, -1)}
         </code>
       );
-    } else {
+    } else if (match[3]) {
+      nodes.push(<strong key={`strong-${match.index}`}>{match[3]}</strong>);
+    } else if (match[4]) {
       nodes.push(
-        <span className="skill-ref" title={match[3]} key={`skill-${match.index}`}>
+        <span className="skill-ref" title={match[5]} key={`skill-${match.index}`}>
           <Box size={14} />
-          {startCaseSkillName(match[2])}
+          {startCaseSkillName(match[4])}
         </span>
       );
+    } else if (match[6]) {
+      const target = match[7];
+      const file = parseOpenableFileTarget(target);
+      if (file && options.onOpenFile) {
+        nodes.push(
+          <button className="markdown-file-link" key={`link-${match.index}`} type="button" onClick={() => options.onOpenFile?.(file)} title={target}>
+            <FileText size={14} />
+            {match[6]}
+            {file.line ? <span>(line {file.line})</span> : null}
+          </button>
+        );
+      } else {
+        nodes.push(
+          <a key={`link-${match.index}`} href={target} title={target} onClick={(event) => event.preventDefault()}>
+            {match[6]}
+          </a>
+        );
+      }
     }
     lastIndex = pattern.lastIndex;
   }
 
   if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
   return nodes;
+}
+
+function DocumentLinkCards({ links, onOpenFile, openTargetApp }: { links: DocumentLink[]; onOpenFile?: (file: OpenableFile) => void; openTargetApp?: OpenTargetAppId }) {
+  const selectedTarget = openTargetOptions.find((option) => option.value === openTargetApp) ?? openTargetOptions[0];
+
+  return (
+    <div className="document-link-cards">
+      {links.map((link) => (
+        <div className="document-link-card" key={`${link.path}:${link.line || 0}`}>
+          <span className="document-link-icon"><FileText size={20} /></span>
+          <span className="document-link-meta">
+            <strong>{link.name}</strong>
+            <small>{link.extension ? `${link.extension.toUpperCase()} · 文档` : "文档"}</small>
+          </span>
+          {onOpenFile ? (
+            <button type="button" title={`在 ${selectedTarget.label} 中打开 ${link.path}`} onClick={() => onOpenFile(link)}>
+              打开 <ChevronDown size={14} />
+            </button>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function extractDocumentLinks(text: string): DocumentLink[] {
+  const links = new Map<string, DocumentLink>();
+  for (const match of text.matchAll(/\[([^\]]+\.(?:md|mdx|txt|json|yaml|yml|ts|tsx|js|jsx|go|py|rs))\]\(([^)]+)\)/gi)) {
+    const target = parseOpenableFileTarget(match[2]);
+    if (!target) continue;
+    const name = shortFileLabel(target.path);
+    const extension = name.includes(".") ? name.split(".").pop() || "" : "";
+    const key = `${target.path}:${target.line || 0}`;
+    if (!links.has(key)) links.set(key, { ...target, name, extension });
+  }
+  const ordered = [...links.values()];
+  const markdownLinks = ordered.filter((link) => ["md", "mdx"].includes(link.extension.toLowerCase()));
+  return markdownLinks.length > 0 ? markdownLinks : ordered.slice(0, 1);
+}
+
+function stripMemoryCitations(text: string): string {
+  return text.replace(/<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g, "").trim();
+}
+
+function extractMemoryCitations(text: string): MemoryCitationEntry[] {
+  const entries: MemoryCitationEntry[] = [];
+  for (const blockMatch of text.matchAll(/<oai-mem-citation>[\s\S]*?<citation_entries>([\s\S]*?)<\/citation_entries>[\s\S]*?<\/oai-mem-citation>/g)) {
+    const lines = blockMatch[1]
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      const [location, ...metadataParts] = line.split("|");
+      const locationMatch = location.match(/^(.+?):(\d+(?:-\d+)?)$/);
+      const file = locationMatch ? locationMatch[1] : location;
+      const range = locationMatch ? locationMatch[2] : "";
+      const metadata = metadataParts.join("|");
+      const noteMatch = metadata.match(/note=\[([\s\S]*)\]$/);
+      entries.push({ file, range, note: noteMatch ? noteMatch[1] : "" });
+    }
+  }
+  return entries;
+}
+
+function parseOpenableFileTarget(target: string): OpenableFile | null {
+  const trimmed = target.trim();
+  if (/^https?:\/\//i.test(trimmed)) return null;
+  const match = trimmed.match(/^(.+?)(?::(\d+))?(?::(\d+))?$/);
+  if (!match) return null;
+  const path = cleanOpenablePath(match[1]);
+  if (!path || !/[/.]/.test(path)) return null;
+  return {
+    path,
+    line: match[2] ? Number(match[2]) : undefined,
+    column: match[3] ? Number(match[3]) : undefined
+  };
 }
 
 function cleanDisplayText(text: string): string {

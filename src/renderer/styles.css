@@ -1778,7 +1778,9 @@ button {
 }
 
 .tool-trace-body-text p,
-.tool-trace-body-text ul {
+.tool-trace-body-text ul,
+.tool-trace-text p,
+.tool-trace-text ul {
   margin: 0 0 10px;
 }
 
@@ -1812,22 +1814,43 @@ button {
 
 .assistant-answer-text {
   color: #151719;
-  font-size: 15px;
+  font-size: 15.5px;
   line-height: 1.66;
 }
 
-.assistant-answer-text p {
+.assistant-answer-text p,
+.markdown-content p {
   margin: 0 0 11px;
   white-space: pre-wrap;
 }
 
-.assistant-answer-text ul {
+.assistant-answer-text ul,
+.markdown-content ul {
   margin: 0 0 12px 0;
   padding-left: 21px;
 }
 
-.assistant-answer-text li {
+.assistant-answer-text li,
+.markdown-content li {
+  list-style-type: disc;
   margin: 5px 0;
+}
+
+.assistant-answer-text strong,
+.markdown-content strong {
+  font-weight: 680;
+}
+
+.assistant-answer-text a,
+.markdown-content a {
+  color: #1982e6;
+  font-weight: 560;
+  text-decoration: none;
+}
+
+.assistant-answer-text a:hover,
+.markdown-content a:hover {
+  text-decoration: underline;
 }
 
 .inline-code {
@@ -1850,6 +1873,103 @@ button {
 
 .skill-ref svg {
   stroke-width: 2px;
+}
+
+.markdown-file-link {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1982e6;
+  font: inherit;
+  font-weight: 560;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+.markdown-file-link:hover {
+  text-decoration: underline;
+}
+
+.markdown-file-link svg {
+  flex: 0 0 auto;
+  stroke-width: 2.2px;
+}
+
+.markdown-file-link span {
+  color: #1982e6;
+  font-weight: 560;
+}
+
+.memory-citation-block {
+  margin: 13px 0 16px;
+  color: #7e848a;
+}
+
+.memory-citation-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  margin: 0;
+  padding: 0 2px 0 0;
+  border: 0;
+  background: transparent;
+  color: #7e848a;
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 28px;
+}
+
+.memory-citation-toggle:hover {
+  color: #25282b;
+}
+
+.memory-citation-toggle svg {
+  flex: 0 0 auto;
+  color: #858b91;
+  stroke-width: 2px;
+}
+
+.memory-citation-list {
+  display: grid;
+  gap: 19px;
+  margin: 12px 0 4px 14px;
+}
+
+.memory-citation-entry {
+  display: grid;
+  gap: 5px;
+}
+
+.memory-citation-entry p {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 0;
+  color: #202326;
+  font-size: 15.5px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.memory-citation-entry strong {
+  font-weight: 520;
+}
+
+.memory-citation-entry span {
+  color: #8d9297;
+  font-weight: 430;
+}
+
+.memory-citation-entry small {
+  color: #73787d;
+  font-size: 15px;
+  line-height: 1.45;
 }
 
 .answer-actions {
@@ -1884,37 +2004,122 @@ button {
 .detail-message-card {
   position: relative;
   overflow: hidden;
-  border-radius: 12px;
+  margin: 12px 0 14px;
+  border-radius: 8px;
   background: #ececec;
   color: #222;
 }
 
 .detail-message-card .code-pill {
-  padding: 9px 13px;
+  padding: 8px 13px 2px;
   color: #70757a;
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 1.45;
 }
 
 .detail-message-card pre {
   margin: 0;
-  padding: 10px 13px 18px;
+  padding: 12px 13px 16px;
   overflow-x: auto;
-  font-size: 16px;
-  line-height: 1.6;
+  color: #16191b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
 }
 
 .detail-message-card button {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 10px;
+  right: 10px;
   display: grid;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   place-items: center;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: #777d82;
+}
+
+.detail-message-card button:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: #25282b;
+}
+
+.document-link-cards {
+  display: grid;
+  gap: 0;
+  margin: 16px 0 8px;
+  overflow: hidden;
+  border: 1px solid #e8e9eb;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.025);
+}
+
+.document-link-card {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 66px;
+  gap: 12px;
+  padding: 9px 14px;
+  background: #fff;
+}
+
+.document-link-card + .document-link-card {
+  border-top: 1px solid #eceef0;
+}
+
+.document-link-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 9px;
+  background: #f5f5f6;
+  color: #71777c;
+}
+
+.document-link-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.document-link-meta strong {
+  overflow: hidden;
+  color: #222528;
+  font-size: 15px;
+  font-weight: 620;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.document-link-meta small {
+  color: #8c9196;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.document-link-card > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #e7e8ea;
+  border-radius: 9px;
+  background: #fff;
+  color: #222528;
+  font-size: 14px;
+  font-weight: 560;
+}
+
+.document-link-card > button:hover {
+  background: #f7f7f8;
 }
 
 .detail-copy {
