@@ -5,3 +5,4 @@ dist-electron/
 .env
 *.log
 .claude/worktrees
+release/

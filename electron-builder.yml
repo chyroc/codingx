@@ -1,0 +1,45 @@
+appId: com.codingx.app
+productName: CodingX
+copyright: Copyright © 2024-2026 CodingX
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - "dist-electron/**/*"
+  - "dist/renderer/**/*"
+  - "package.json"
+  - "!node_modules/.cache"
+  - "!node_modules/*/{test,tests,__tests__}/**"
+  - "!node_modules/*/{CHANGELOG,README,readme}.md"
+  - "!node_modules/**/*.{ts,map}"
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - universal
+  identity: null
+
+dmg:
+  format: ULFO
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 380
+
+publish: null
+
+asar: true
+asarUnpack:
+  - "node_modules/**/*.node"
+
+npmRebuild: true
