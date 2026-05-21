@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createConnection, createServer } from "node:net";
 import { resolve } from "node:path";
@@ -38,6 +39,8 @@ if (childEnv.CODINGX_AUTOMATION === "1") {
 }
 
 await run(node, [toolPath("typescript/bin/tsc"), "-p", "tsconfig.electron.json"]);
+
+patchElectronApp();
 
 const children = new Set();
 let shuttingDown = false;
@@ -245,4 +248,48 @@ function shutdown(code) {
     child.kill("SIGTERM");
   }
   setTimeout(() => process.exit(code), 100).unref();
+}
+
+function patchElectronApp() {
+  const electronApp = resolve(cwd, "node_modules/electron/dist/Electron.app");
+  const codingxApp = resolve(cwd, "node_modules/electron/dist/CodingX.app");
+  const targetApp = existsSync(codingxApp) ? codingxApp : electronApp;
+  const plist = resolve(targetApp, "Contents/Info.plist");
+  const icns = resolve(targetApp, "Contents/Resources/electron.icns");
+  const customIcns = resolve(cwd, "assets/icon.icns");
+
+  if (!existsSync(plist)) return;
+
+  try {
+    execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleName CodingX", plist]);
+  } catch { /* already set or missing key */ }
+  try {
+    execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleDisplayName CodingX", plist]);
+  } catch {
+    try {
+      execFileSync("/usr/libexec/PlistBuddy", ["-c", "Add :CFBundleDisplayName string CodingX", plist]);
+    } catch { /* ignore */ }
+  }
+
+  if (existsSync(customIcns) && existsSync(icns)) {
+    copyFileSync(customIcns, icns);
+  }
+
+  // Rename Electron.app to CodingX.app so macOS Dock shows the correct name
+  if (existsSync(electronApp) && !existsSync(codingxApp)) {
+    execFileSync("mv", [electronApp, codingxApp]);
+    // Update electron's path.txt so its CLI can still find the binary
+    const pathTxt = resolve(cwd, "node_modules/electron/path.txt");
+    if (existsSync(pathTxt)) {
+      writeFileSync(pathTxt, "CodingX.app/Contents/MacOS/Electron");
+    }
+  }
+
+  // Re-register with Launch Services so macOS picks up the new name and icon
+  const finalApp = existsSync(codingxApp) ? codingxApp : electronApp;
+  try {
+    execFileSync("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", [
+      "-f", finalApp
+    ]);
+  } catch { /* ignore if lsregister is unavailable */ }
 }
