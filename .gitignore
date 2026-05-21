@@ -6,3 +6,4 @@ dist-electron/
 *.log
 .claude/worktrees
 release/
+migrate/

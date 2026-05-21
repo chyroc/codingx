@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { LocalSession, ProviderId, SessionStatePatch } from "../shared/agent.js";
@@ -75,6 +75,11 @@ export function updateSessionState(provider: ProviderId, sessionId: string, patc
   }
 
   writeSessionStateFile(file);
+
+  if ("name" in patch) {
+    syncNameToExternal(provider, sessionId, patch.name?.trim() || "");
+  }
+
   return next;
 }
 
@@ -88,7 +93,7 @@ function applySessionState(session: LocalSession, state: StoredSessionState | un
   if (!state) return running ? { ...session, running: true } : session;
   return {
     ...session,
-    name: state.name ?? session.name,
+    name: session.name ?? state.name ?? null,
     pinned: Boolean(state.pinnedAt),
     pinnedAt: state.pinnedAt,
     archived: Boolean(state.archived),
@@ -140,4 +145,24 @@ function normalizeSessions(sessions: unknown): Record<string, StoredSessionState
 
 function sessionStateKey(provider: ProviderId, sessionId: string): string {
   return `${provider}:${sessionId}`;
+}
+
+function syncNameToExternal(provider: ProviderId, sessionId: string, name: string): void {
+  try {
+    if (provider === "codex") {
+      const indexPath = join(homedir(), ".codex", "session_index.jsonl");
+      const entry = JSON.stringify({ id: sessionId, thread_name: name, updated_at: new Date().toISOString() });
+      appendFileSync(indexPath, `${entry}\n`, "utf-8");
+    } else if (provider === "claude") {
+      import("./session-scanner.js").then(({ findLocalSessionFile }) => {
+        const sessionFile = findLocalSessionFile(sessionId, provider);
+        if (sessionFile) {
+          const entry = JSON.stringify({ type: "agent-name", agentName: name, sessionId });
+          appendFileSync(sessionFile, `${entry}\n`, "utf-8");
+        }
+      }).catch(() => {});
+    }
+  } catch {
+    // Best-effort sync — don't break CodingX if external files are unwritable.
+  }
 }

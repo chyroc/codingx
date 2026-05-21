@@ -103,6 +103,12 @@ function scanCodexSessions(limit: number): LocalSession[] {
     // No local Codex sessions directory.
   }
 
+  const names = readCodexSessionNames();
+  for (const session of results) {
+    const externalName = names.get(session.id);
+    if (externalName) session.name = externalName;
+  }
+
   return dedupeSessions(results).slice(0, limit);
 }
 
@@ -169,7 +175,7 @@ function parseCodexTranscript(filePath: string): SessionTranscript | null {
   const turns: SessionTurn[] = [];
   let current: SessionTurn | null = null;
   let itemIndex = 0;
-  const lines = readFileSync(filePath, "utf-8").split("\n").filter(Boolean);
+  const lines = readJsonlLines(filePath);
 
   const ensureTurn = (userText = ""): SessionTurn => {
     if (current) return current;
@@ -411,6 +417,7 @@ function parseClaudeSession(filePath: string): LocalSession | null {
   if (!sessionId) sessionId = basename(filePath, ".jsonl");
   if (!cwd) cwd = cwdFromClaudeProjectPath(filePath);
 
+  const name = readClaudeSessionName(filePath);
   const stat = statSync(filePath);
 
   return {
@@ -420,7 +427,7 @@ function parseClaudeSession(filePath: string): LocalSession | null {
     preview: preview || "(Claude session)",
     createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : stat.birthtimeMs,
     updatedAt: stat.mtimeMs,
-    name: null,
+    name,
     sourcePath: filePath
   };
 }
@@ -434,7 +441,7 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
   let current: SessionTurn | null = null;
   const toolTurnByCallId = new Map<string, SessionTurn>();
   let itemIndex = 0;
-  const lines = readFileSync(filePath, "utf-8").split("\n").filter(Boolean);
+  const lines = readJsonlLines(filePath);
 
   const findCanonicalTitle = (): string => {
     const fallback = cleanClaudeUserDisplayText(local.preview) || local.preview;
@@ -981,4 +988,96 @@ function findJsonlFiles(dir: string, maxDepth: number): string[] {
   }
 
   return results;
+}
+
+function readCodexSessionNames(): Map<string, string> {
+  const names = new Map<string, string>();
+  try {
+    const indexPath = join(homedir(), ".codex", "session_index.jsonl");
+    const content = readFileSync(indexPath, "utf-8");
+    for (const line of content.split("\n")) {
+      if (!line) continue;
+      try {
+        const data = JSON.parse(line);
+        if (typeof data.id === "string" && typeof data.thread_name === "string" && data.thread_name.trim()) {
+          names.set(data.id, data.thread_name.trim());
+        }
+      } catch {
+        // Skip malformed lines.
+      }
+    }
+  } catch {
+    // File does not exist or cannot be read.
+  }
+  return names;
+}
+
+function readJsonlLines(filePath: string, maxBytes = 64 * 1024 * 1024): string[] {
+  const fd = openSync(filePath, "r");
+  const chunkSize = 256 * 1024;
+  const collected: string[] = [];
+  let pending = "";
+  let position = 0;
+  let totalRead = 0;
+
+  try {
+    const buffer = Buffer.alloc(chunkSize);
+    while (totalRead < maxBytes) {
+      const bytesRead = readSync(fd, buffer, 0, chunkSize, position);
+      if (bytesRead <= 0) break;
+      position += bytesRead;
+      totalRead += bytesRead;
+      pending += buffer.subarray(0, bytesRead).toString("utf-8");
+      let newlineIndex = pending.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const line = pending.slice(0, newlineIndex);
+        pending = pending.slice(newlineIndex + 1);
+        if (line) collected.push(line);
+        newlineIndex = pending.indexOf("\n");
+      }
+    }
+    if (pending) collected.push(pending);
+  } finally {
+    closeSync(fd);
+  }
+
+  return collected;
+}
+
+function readTailJsonlLines(filePath: string, maxBytes = 4096): string[] {
+  const fd = openSync(filePath, "r");
+  try {
+    const fileSize = statSync(filePath).size;
+    if (fileSize === 0) return [];
+    const readSize = Math.min(maxBytes, fileSize);
+    const buffer = Buffer.alloc(readSize);
+    readSync(fd, buffer, 0, readSize, fileSize - readSize);
+    const text = buffer.toString("utf-8");
+    const lines = text.split("\n").filter(Boolean);
+    // First line may be partial if we didn't start at a line boundary
+    if (fileSize > readSize) lines.shift();
+    return lines;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readClaudeSessionName(filePath: string): string | null {
+  try {
+    const tailLines = readTailJsonlLines(filePath, 8192);
+    let name: string | null = null;
+    for (const line of tailLines) {
+      try {
+        const data = JSON.parse(line);
+        if (data.type === "agent-name" && typeof data.agentName === "string" && data.agentName.trim()) {
+          name = data.agentName.trim();
+        }
+      } catch {
+        // Skip malformed lines.
+      }
+    }
+    return name;
+  } catch {
+    return null;
+  }
 }
