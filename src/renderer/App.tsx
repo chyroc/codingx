@@ -384,6 +384,7 @@ export function App() {
   const foregroundChunkSessionRef = useRef<{ id: string; provider: ProviderId } | null>(null);
   const runningSessionKeysRef = useRef(new Set<string>());
   const unreadSessionKeysRef = useRef(new Set<string>());
+  const completedSessionKeysRef = useRef(new Set<string>());
 
   const activeProvider = providerCopy[provider];
   const launchProfiles = agentSettings.launchProfiles;
@@ -1077,6 +1078,7 @@ export function App() {
 
     if (chunk.kind === "done") {
       runningSessionKeysRef.current.delete(chunkKey);
+      completedSessionKeysRef.current.add(chunkKey);
       if (isVisibleSession) {
         unreadSessionKeysRef.current.delete(chunkKey);
       } else {
@@ -1092,6 +1094,8 @@ export function App() {
       );
       return;
     }
+
+    if (completedSessionKeysRef.current.has(chunkKey)) return;
 
     if (!runningSessionKeysRef.current.has(chunkKey) || (!isVisibleSession && !unreadSessionKeysRef.current.has(chunkKey))) {
       runningSessionKeysRef.current.add(chunkKey);
@@ -1166,6 +1170,7 @@ export function App() {
     setIsRunning(true);
     isRunningRef.current = true;
     foregroundChunkSessionRef.current = activeSessionAtSubmit ? { id: activeSessionAtSubmit.id, provider: activeSessionAtSubmit.provider } : null;
+    completedSessionKeysRef.current.clear();
     if (activeSessionAtSubmit) {
       runningSessionKeysRef.current.add(activeSessionKeyAtSubmit!);
       unreadSessionKeysRef.current.delete(activeSessionKeyAtSubmit!);

@@ -8,7 +8,6 @@ type StoredSessionState = {
   pinnedAt?: number;
   archived?: boolean;
   unread?: boolean;
-  running?: boolean;
   updatedAt?: number;
 };
 
@@ -19,14 +18,28 @@ type SessionStateFile = {
 const stateDir = join(homedir(), "\.codingx");
 const stateFile = join(stateDir, "session-state.json");
 
+const runningSessions = new Set<string>();
+
 export function applySessionStates(sessions: LocalSession[]): LocalSession[] {
   const states = readSessionStates();
-  return sessions.map((session) => applySessionState(session, states[sessionStateKey(session.provider, session.id)]));
+  return sessions.map((session) => {
+    const key = sessionStateKey(session.provider, session.id);
+    return applySessionState(session, states[key], runningSessions.has(key));
+  });
 }
 
 export function updateSessionState(provider: ProviderId, sessionId: string, patch: SessionStatePatch): StoredSessionState {
-  const file = readSessionStateFile();
   const key = sessionStateKey(provider, sessionId);
+
+  if ("running" in patch) {
+    if (patch.running === true) {
+      runningSessions.add(key);
+    } else {
+      runningSessions.delete(key);
+    }
+  }
+
+  const file = readSessionStateFile();
   const existing = file.sessions[key] ?? {};
   const next: StoredSessionState = { ...existing, updatedAt: Date.now() };
 
@@ -55,11 +68,7 @@ export function updateSessionState(provider: ProviderId, sessionId: string, patc
     next.unread = patch.unread === true;
   }
 
-  if ("running" in patch) {
-    next.running = patch.running === true;
-  }
-
-  if (!next.name && !next.pinnedAt && !next.archived && !next.unread && !next.running) {
+  if (!next.name && !next.pinnedAt && !next.archived && !next.unread) {
     delete file.sessions[key];
   } else {
     file.sessions[key] = next;
@@ -75,8 +84,8 @@ export function clearSessionState(provider: ProviderId, sessionId: string): void
   writeSessionStateFile(file);
 }
 
-function applySessionState(session: LocalSession, state: StoredSessionState | undefined): LocalSession {
-  if (!state) return session;
+function applySessionState(session: LocalSession, state: StoredSessionState | undefined, running: boolean): LocalSession {
+  if (!state) return running ? { ...session, running: true } : session;
   return {
     ...session,
     name: state.name ?? session.name,
@@ -84,7 +93,7 @@ function applySessionState(session: LocalSession, state: StoredSessionState | un
     pinnedAt: state.pinnedAt,
     archived: Boolean(state.archived),
     unread: Boolean(state.unread),
-    running: Boolean(state.running)
+    running
   };
 }
 
@@ -113,15 +122,17 @@ function normalizeSessions(sessions: unknown): Record<string, StoredSessionState
 
   for (const [key, value] of Object.entries(sessions)) {
     if (!value || typeof value !== "object") continue;
-    const item = value as StoredSessionState;
-    normalized[key] = {
+    const item = value as StoredSessionState & { running?: unknown };
+    const entry: StoredSessionState = {
       ...(typeof item.name === "string" && item.name.trim() ? { name: item.name.trim() } : {}),
       ...(typeof item.pinnedAt === "number" ? { pinnedAt: item.pinnedAt } : {}),
       ...(item.archived === true ? { archived: true } : {}),
       ...(item.unread === true ? { unread: true } : {}),
-      ...(item.running === true ? { running: true } : {}),
       ...(typeof item.updatedAt === "number" ? { updatedAt: item.updatedAt } : {})
     };
+    if (entry.name || entry.pinnedAt || entry.archived || entry.unread) {
+      normalized[key] = entry;
+    }
   }
 
   return normalized;
