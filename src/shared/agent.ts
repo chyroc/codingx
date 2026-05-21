@@ -127,9 +127,16 @@ export type SessionItem = {
   metadata?: Record<string, string | number | boolean | null>;
 };
 
+export type SessionImage = {
+  path?: string;
+  dataUrl?: string;
+  mediaType?: string;
+};
+
 export type SessionTurn = {
   id: string;
   userText: string;
+  userImages?: SessionImage[];
   startedAt?: number;
   completedAt?: number;
   status: "running" | "completed";

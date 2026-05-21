@@ -41,7 +41,7 @@ import {
   X,
   Zap
 } from "lucide-react";
-import type { AgentEnvironmentVariable, AgentLaunchProfile, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, OpenTargetAppId, ProjectInfo, ProviderId, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
+import type { AgentEnvironmentVariable, AgentLaunchProfile, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, OpenTargetAppId, ProjectInfo, ProviderId, SessionImage, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -3428,6 +3428,7 @@ const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFil
   const completed = turn.status === "completed" && Boolean(finalAnswer);
   const duration = formatDuration(turn.startedAt, turn.completedAt);
   const userText = cleanDisplayText(turn.userText);
+  const userImages = turn.userImages || [];
   const answerTime = formatClockTime(turn.completedAt || turn.startedAt);
   const [toolsOpen, setToolsOpen] = useState(!completed);
 
@@ -3438,7 +3439,10 @@ const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFil
   return (
     <article className="session-turn">
       <div className="user-query-row">
-        <div className="user-query-bubble">{renderInlineText(userText)}</div>
+        <div className="user-query-bubble">
+          {userImages.length > 0 ? <UserImageStrip images={userImages} /> : null}
+          {userText ? <div className="user-query-text">{renderInlineText(userText)}</div> : null}
+        </div>
       </div>
 
       {toolItems.length > 0 ? (
@@ -3475,6 +3479,79 @@ const SessionTurnView = memo(function SessionTurnView({ openTargetApp, onOpenFil
         </section>
       ) : null}
     </article>
+  );
+});
+
+function imageDisplaySrc(image: SessionImage): string {
+  if (image.path) return `file://${image.path}`;
+  if (image.dataUrl) return image.dataUrl;
+  return "";
+}
+
+const UserImageStrip = memo(function UserImageStrip({ images }: { images: SessionImage[] }) {
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+
+  function handleDoubleClick(image: SessionImage) {
+    if (image.path) {
+      void window.codingx?.openPath?.({ appId: "finder", path: image.path });
+      return;
+    }
+  }
+
+  useEffect(() => {
+    if (previewIndex === null) return;
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setPreviewIndex(null);
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [previewIndex]);
+
+  const previewImage = previewIndex !== null ? images[previewIndex] : null;
+  const previewSrc = previewImage ? imageDisplaySrc(previewImage) : "";
+
+  return (
+    <>
+      <div className="user-query-images">
+        {images.map((image, index) => {
+          const src = imageDisplaySrc(image);
+          if (!src) return null;
+          const label = image.path ? image.path.split("/").pop() || "图片" : `图片 ${index + 1}`;
+          return (
+            <button
+              className="user-query-image"
+              key={image.path || `img-${index}`}
+              type="button"
+              title={image.path ? `${label}\n双击在系统中打开` : "单击查看大图"}
+              onClick={() => setPreviewIndex(index)}
+              onDoubleClick={() => handleDoubleClick(image)}
+            >
+              <img alt={label} src={src} onError={(event) => event.currentTarget.classList.add("hidden-preview")} />
+            </button>
+          );
+        })}
+      </div>
+      {previewImage && previewSrc ? (
+        <div className="image-preview-overlay" role="dialog" aria-modal onClick={() => setPreviewIndex(null)}>
+          <img alt="预览" className="image-preview-canvas" src={previewSrc} onClick={(event) => event.stopPropagation()} />
+          <button aria-label="关闭预览" className="image-preview-close" type="button" onClick={() => setPreviewIndex(null)}>
+            <X size={20} />
+          </button>
+          {previewImage.path ? (
+            <button
+              className="image-preview-open"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (previewImage.path) void window.codingx?.openPath?.({ appId: "finder", path: previewImage.path });
+              }}
+            >
+              在 Finder 中显示
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 });
 
@@ -4030,6 +4107,9 @@ function parseOpenableFileTarget(target: string): OpenableFile | null {
 function cleanDisplayText(text: string): string {
   return text
     .replace(/\[\$([^\]]+)\]\(([^)]+)\)/g, "[$$$1]($2)")
+    .replace(/<command-message>[^<]*<\/command-message>\s*/g, "")
+    .replace(/<command-name>\/?([^<]+)<\/command-name>\s*/g, "[$$$1](skill)\n")
+    .replace(/<command-args>\s*([\s\S]*?)\s*<\/command-args>/g, "$1")
     .replace(/<image>[\s\S]*?<\/image>/gi, "")
     .replace(/::git-[a-z-]+\{[^}]*\}/g, "")
     .replace(/\n{3,}/g, "\n\n")

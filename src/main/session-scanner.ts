@@ -1,7 +1,7 @@
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
-import type { LocalSession, ProviderId, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
+import type { LocalSession, ProviderId, SessionImage, SessionItem, SessionTranscript, SessionTurn } from "../shared/agent.js";
 import { applySessionStates } from "./session-state-store.js";
 
 const transcriptCache = new Map<string, { filePath: string; mtime: number; transcript: SessionTranscript | null }>();
@@ -107,7 +107,7 @@ function scanCodexSessions(limit: number): LocalSession[] {
 }
 
 function parseCodexSession(filePath: string): LocalSession | null {
-  const lines = readInitialJsonlLines(filePath, 30, 256 * 1024);
+  const lines = readInitialJsonlLines(filePath, 30, 8 * 1024 * 1024);
   if (lines.length === 0) return null;
 
   let id = "";
@@ -376,7 +376,7 @@ function scanClaudeSessions(limit: number): LocalSession[] {
 }
 
 function parseClaudeSession(filePath: string): LocalSession | null {
-  const lines = readInitialJsonlLines(filePath, 80, 512 * 1024);
+  const lines = readInitialJsonlLines(filePath, 80, 8 * 1024 * 1024);
   if (lines.length === 0) return null;
 
   let sessionId = "";
@@ -393,7 +393,7 @@ function parseClaudeSession(filePath: string): LocalSession | null {
         if (!sessionId && typeof data.sessionId === "string") sessionId = data.sessionId;
         if (!createdAt && typeof data.timestamp === "string") createdAt = new Date(data.timestamp).getTime();
 
-        if (!preview) {
+        if (!preview && !isClaudeImageMetadataMessage(data.message.content)) {
           preview = extractClaudePreview(data.message.content);
         }
       }
@@ -432,20 +432,14 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
 
   const turns: SessionTurn[] = [];
   let current: SessionTurn | null = null;
+  const toolTurnByCallId = new Map<string, SessionTurn>();
   let itemIndex = 0;
   const lines = readFileSync(filePath, "utf-8").split("\n").filter(Boolean);
 
-  const ensureTurn = (): SessionTurn => {
-    if (current) return current;
-    current = {
-      id: `turn-${turns.length + 1}`,
-      userText: local.preview || "(user query)",
-      startedAt: local.createdAt,
-      status: "running",
-      items: []
-    };
-    turns.push(current);
-    return current;
+  const findCanonicalTitle = (): string => {
+    const fallback = cleanClaudeUserDisplayText(local.preview) || local.preview;
+    if (fallback && fallback !== "(Claude session)") return fallback;
+    return local.preview || "(Claude session)";
   };
 
   for (const line of lines) {
@@ -458,12 +452,50 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
 
     const timestamp = timestampMs(data.timestamp);
 
-    if (data.type === "user" && data.message && !data.isMeta && !data.toolUseResult) {
-      const text = extractClaudeText(data.message.content);
-      if (!text) continue;
+    if (data.type === "user" && data.message && !data.toolUseResult) {
+      const content = data.message.content;
+      if (isClaudeImageMetadataMessage(content)) {
+        if (current) {
+          const paths = Array.isArray(content)
+            ? content.flatMap((item: any) => (isRecord(item) && typeof item.text === "string" ? collectImagePathsFromText(item.text) : []))
+            : collectImagePathsFromText(String(content || ""));
+          if (paths.length > 0) {
+            const existing = current.userImages || [];
+            let pathIdx = 0;
+            for (const image of existing) {
+              if (!image.path && pathIdx < paths.length) {
+                image.path = paths[pathIdx++];
+              }
+            }
+            for (; pathIdx < paths.length; pathIdx++) {
+              existing.push({ path: paths[pathIdx] });
+            }
+            current.userImages = existing;
+          }
+        }
+        continue;
+      }
+
+      if (data.isMeta) continue;
+
+      const rawText = extractClaudeText(content);
+      const cleanedText = cleanClaudeUserDisplayText(rawText);
+      const textForTurn = cleanedText || rawText;
+
+      const attachedPaths = typeof rawText === "string" ? collectAttachedFilePaths(rawText) : [];
+      const inlinePaths = typeof rawText === "string" ? collectImagePathsFromText(rawText) : [];
+      const fallbackPaths = [...attachedPaths, ...inlinePaths];
+      const userImages = extractClaudeUserImages(content, fallbackPaths);
+      if (userImages.length === 0 && fallbackPaths.length > 0) {
+        for (const path of fallbackPaths) userImages.push({ path });
+      }
+
+      if (!textForTurn && userImages.length === 0) continue;
+
       current = {
         id: `turn-${turns.length + 1}`,
-        userText: text,
+        userText: textForTurn || "[图片]",
+        userImages: userImages.length > 0 ? userImages : undefined,
         startedAt: timestamp,
         status: "running",
         items: []
@@ -472,8 +504,22 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
       continue;
     }
 
+    if (data.type === "user" && data.message && data.toolUseResult && Array.isArray(data.message.content)) {
+      for (const block of data.message.content) {
+        if (!isRecord(block) || block.type !== "tool_result") continue;
+        const callId = typeof block.tool_use_id === "string" ? block.tool_use_id : undefined;
+        const targetTurn = callId ? toolTurnByCallId.get(callId) : undefined;
+        if (!targetTurn) continue;
+        const status: SessionItem["status"] = block.is_error ? "failed" : "completed";
+        const output = stringifyUnknown(block.content ?? block.text ?? block);
+        attachToolOutput(targetTurn, callId, output, timestamp, status);
+      }
+      continue;
+    }
+
     if (data.type === "assistant" && data.message) {
-      const turn = ensureTurn();
+      if (!current) continue;
+      const turn = current;
       const content = data.message.content;
       if (!Array.isArray(content)) continue;
 
@@ -501,8 +547,9 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
 
         if (block.type === "tool_use") {
           const input = trimLong(stringifyUnknown(block.input), 6000);
+          const id = block.id || `${turn.id}-item-${itemIndex++}`;
           turn.items.push({
-            id: block.id || `${turn.id}-item-${itemIndex++}`,
+            id,
             kind: toolKind(block.name, input),
             title: toolTitle(block.name),
             input,
@@ -511,6 +558,7 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
             callId: block.id,
             timestamp
           });
+          if (block.id) toolTurnByCallId.set(block.id, turn);
           continue;
         }
 
@@ -528,21 +576,13 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
     }
 
     if (data.type === "attachment") {
-      const turn = ensureTurn();
+      const callId = typeof data.toolUseID === "string" ? data.toolUseID : undefined;
+      if (!callId) continue;
+      const targetTurn = toolTurnByCallId.get(callId);
+      if (!targetTurn) continue;
       const output = [data.stdout, data.stderr, data.content].filter(Boolean).join("\n") || stringifyUnknown(data);
-      if (data.toolUseID) {
-        attachToolOutput(turn, data.toolUseID, output, timestamp, data.exitCode === 0 || data.exitCode === undefined ? "completed" : "failed");
-      } else {
-        turn.items.push({
-          id: `${turn.id}-item-${itemIndex++}`,
-          kind: data.command ? "command" : "tool",
-          title: data.command ? "Bash" : data.type || "附件",
-          input: data.command,
-          output: trimLong(output, 6000),
-          status: data.exitCode === 0 || data.exitCode === undefined ? "completed" : "failed",
-          timestamp
-        });
-      }
+      const status: SessionItem["status"] = data.exitCode === 0 || data.exitCode === undefined ? "completed" : "failed";
+      attachToolOutput(targetTurn, callId, output, timestamp, status);
     }
   }
 
@@ -554,7 +594,7 @@ function parseClaudeTranscript(filePath: string): SessionTranscript | null {
     id: local.id,
     provider: "claude",
     cwd: local.cwd,
-    title: local.name || local.preview,
+    title: local.name || findCanonicalTitle(),
     createdAt: local.createdAt,
     updatedAt: local.updatedAt,
     turns
@@ -577,19 +617,36 @@ function dedupeSessions(sessions: LocalSession[]): LocalSession[] {
 
 function readInitialJsonlLines(filePath: string, maxLines: number, maxBytes: number): string[] {
   const fd = openSync(filePath, "r");
+  const chunkSize = 64 * 1024;
+  const limit = Math.max(maxBytes, chunkSize);
+  const collected: string[] = [];
+  let pending = "";
+  let totalRead = 0;
+  let position = 0;
 
   try {
-    const buffer = Buffer.alloc(maxBytes);
-    const bytesRead = readSync(fd, buffer, 0, maxBytes, 0);
-    return buffer
-      .subarray(0, bytesRead)
-      .toString("utf-8")
-      .split("\n")
-      .slice(0, maxLines)
-      .filter(Boolean);
+    const buffer = Buffer.alloc(chunkSize);
+    while (collected.length < maxLines && totalRead < limit) {
+      const bytesRead = readSync(fd, buffer, 0, chunkSize, position);
+      if (bytesRead <= 0) break;
+      position += bytesRead;
+      totalRead += bytesRead;
+      pending += buffer.subarray(0, bytesRead).toString("utf-8");
+      let newlineIndex = pending.indexOf("\n");
+      while (newlineIndex !== -1) {
+        const line = pending.slice(0, newlineIndex);
+        pending = pending.slice(newlineIndex + 1);
+        if (line) collected.push(line);
+        if (collected.length >= maxLines) break;
+        newlineIndex = pending.indexOf("\n");
+      }
+    }
+    if (collected.length < maxLines && pending) collected.push(pending);
   } finally {
     closeSync(fd);
   }
+
+  return collected;
 }
 
 function findLatestSessionFile(
@@ -619,20 +676,31 @@ function findLatestSessionFile(
 }
 
 function extractClaudePreview(content: unknown): string {
+  const candidates: string[] = [];
+  let hasImage = false;
   if (typeof content === "string") {
-    const text = normalizePreview(content);
-    return isUsefulClaudePreview(text) ? text.slice(0, 120) : "";
-  }
-
-  if (Array.isArray(content)) {
+    candidates.push(content);
+  } else if (Array.isArray(content)) {
     for (const item of content) {
-      if (item?.type === "text" && typeof item.text === "string") {
-        const text = normalizePreview(item.text);
-        if (isUsefulClaudePreview(text)) return text.slice(0, 120);
-      }
+      if (!isRecord(item)) continue;
+      if (item.type === "text" && typeof item.text === "string") candidates.push(item.text);
+      if (item.type === "image") hasImage = true;
     }
   }
 
+  for (const raw of candidates) {
+    const cleaned = cleanClaudeUserDisplayText(raw);
+    if (!cleaned) continue;
+    const text = normalizePreview(cleaned);
+    if (isUsefulClaudePreview(text)) return text.slice(0, 120);
+  }
+
+  for (const raw of candidates) {
+    const text = normalizePreview(raw);
+    if (isUsefulClaudePreview(text)) return text.slice(0, 120);
+  }
+
+  if (hasImage) return "[图片]";
   return "";
 }
 
@@ -649,6 +717,76 @@ function extractClaudeText(content: unknown): string {
   }
 
   return "";
+}
+
+function cleanClaudeUserDisplayText(raw: string): string {
+  if (!raw) return "";
+  let text = raw;
+  text = text.replace(/\[Image\s+#\d+\]/g, "");
+  text = text.replace(/\[Image:\s*source:[^\]]+\]/g, "");
+  text = text.replace(/<command-message>[^<]*<\/command-message>\s*/g, "");
+  text = text.replace(/<command-name>\/?([^<]+)<\/command-name>\s*/g, "[$$$1](skill) ");
+  text = text.replace(/<command-args>\s*([\s\S]*?)\s*<\/command-args>/g, "$1");
+  text = text.replace(/\n+Attached files:\n[\s\S]*$/m, "");
+  return text.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function isClaudeImageMetadataMessage(content: unknown): boolean {
+  if (typeof content === "string") {
+    return /^\s*\[Image:\s*source:[^\]]+\]\s*$/.test(content);
+  }
+  if (!Array.isArray(content) || content.length === 0) return false;
+  return content.every((item) => {
+    if (!isRecord(item)) return false;
+    if (item.type !== "text" || typeof item.text !== "string") return false;
+    return /^\s*\[Image:\s*source:[^\]]+\]\s*$/.test(item.text);
+  });
+}
+
+function collectImagePathsFromText(text: string): string[] {
+  const paths: string[] = [];
+  for (const match of text.matchAll(/\[Image:\s*source:\s*([^\]]+)\]/g)) {
+    const candidate = match[1].trim();
+    if (candidate) paths.push(candidate);
+  }
+  return paths;
+}
+
+function collectAttachedFilePaths(text: string): string[] {
+  const block = text.match(/\n+Attached files:\n([\s\S]*)$/m);
+  if (!block) return [];
+  const paths: string[] = [];
+  for (const line of block[1].split("\n")) {
+    const match = line.match(/^\s*\d+\.\s+.+?\s+-\s+(.+\S)\s*$/);
+    if (match) paths.push(match[1]);
+  }
+  return paths;
+}
+
+function extractClaudeUserImages(content: unknown, fallbackPaths: string[]): SessionImage[] {
+  const images: SessionImage[] = [];
+  const paths = [...fallbackPaths];
+
+  const consumePath = (): string | undefined => paths.shift();
+
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      if (!isRecord(item)) continue;
+      if (item.type === "image" && isRecord(item.source)) {
+        const source = item.source as Record<string, unknown>;
+        const mediaType = typeof source.media_type === "string" ? source.media_type : undefined;
+        const data = typeof source.data === "string" ? source.data : "";
+        const candidatePath = consumePath();
+        images.push({
+          path: candidatePath,
+          dataUrl: data ? `data:${mediaType || "image/png"};base64,${data}` : undefined,
+          mediaType
+        });
+      }
+    }
+  }
+
+  return images;
 }
 
 function extractCodexUserText(content: unknown[]): string {
@@ -812,7 +950,7 @@ function isUsefulCodexPreview(text: string): boolean {
 }
 
 function isUsefulClaudePreview(text: string): boolean {
-  return Boolean(text && !text.startsWith("<") && !text.startsWith("[Image") && !text.startsWith("/"));
+  return Boolean(text && !text.startsWith("<") && !text.startsWith("/"));
 }
 
 function cwdFromClaudeProjectPath(filePath: string): string {
