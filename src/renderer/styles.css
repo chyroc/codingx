@@ -1177,10 +1177,10 @@ button {
   position: absolute;
   z-index: 15;
   width: 309px;
-  border: 1px solid #dcdee0;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.98);
-  box-shadow: 0 16px 30px rgba(0, 0, 0, 0.1);
+  border: 1px solid #e5e7ea;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.99);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
 .project-menu {
@@ -1204,10 +1204,10 @@ button {
 }
 
 .provider-menu {
-  top: 104px;
-  right: 132px;
-  width: 241px;
-  padding: 8px;
+  bottom: 49px;
+  right: 290px;
+  width: 200px;
+  padding: 6px;
 }
 
 .permission-menu {
@@ -1222,20 +1222,20 @@ button {
 }
 
 .model-submenu {
-  top: 104px;
-  right: -117px;
-  width: 230px;
-  padding: 8px;
+  bottom: 49px;
+  right: 94px;
+  width: 192px;
+  padding: 6px;
 }
 
 .codex-speed-submenu {
-  width: 274px;
-  right: -162px;
+  width: 220px;
+  right: 66px;
 }
 
 .claude-model-submenu {
-  width: 257px;
-  right: -145px;
+  width: 210px;
+  right: 76px;
 }
 
 .menu-search {
@@ -1275,16 +1275,16 @@ button {
 
 .floating-menu button {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 18px;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
   align-items: center;
-  min-height: 33px;
-  gap: 9px;
-  padding: 0 3px;
+  min-height: 30px;
+  gap: 8px;
+  padding: 0 5px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: #26292c;
-  font-size: 15px;
+  font-size: 14px;
   text-align: left;
 }
 
@@ -1338,7 +1338,7 @@ button {
 
 .menu-divider {
   height: 1px;
-  margin: 8px 1px;
+  margin: 5px 1px;
   background: #eceeef;
 }
 
@@ -1452,8 +1452,9 @@ button {
 }
 
 .menu-kicker {
-  margin: 4px 4px 7px;
+  margin: 3px 5px 4px;
   font-weight: 500;
+  font-size: 12px;
 }
 
 .branch-menu p {

@@ -224,8 +224,8 @@ const codexSpeedOptions: Array<{ value: CodexSpeed; label: string; description: 
 ];
 
 const claudeModelOptions: Array<{ value: ClaudeModelId; label: string }> = [
-  { value: "default", label: "default" },
-  { value: "sonnet", label: "sonnet" },
+  { value: "default", label: "Sonnet" },
+  { value: "sonnet", label: "Sonnet" },
   { value: "sonnet-1m", label: "Sonnet (1M context)" },
   { value: "haiku", label: "Haiku" },
   { value: "opus-1m", label: "Opus (1M context)" }
@@ -2505,7 +2505,8 @@ function Composer({
   const isComposingRef = useRef(false);
   const lastCompositionEndAtRef = useRef(0);
   const activeLaunchProfile = selectedProfile(launchProfiles[provider], selectedLaunchProfiles[provider]);
-  const displayModel = activeLaunchProfile?.name || (provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel));
+  const baseModelLabel = provider === "codex" ? codexModelLabel(codexModel) : claudeModelLabel(claudeModel);
+  const displayModel = activeLaunchProfile ? `${activeLaunchProfile.name} · ${baseModelLabel}` : baseModelLabel;
   const displayEffort = effortLabel(effort);
   const permissionOption = permissionOptions.find((option) => option.value === permissionMode) ?? permissionOptions[2];
   const runModeOption = runModeOptions.find((option) => option.value === runMode) ?? runModeOptions[0];
@@ -2559,7 +2560,7 @@ function Composer({
 
         <div className="composer-right-controls">
           <button className={`model-text ${providerMenuOpen ? "open" : ""}`} title={activeProvider.subtitle} type="button" onClick={() => setProviderMenuOpen(!providerMenuOpen)}>
-            <Zap size={14} />
+            {((provider === "codex" && codexSpeed === "fast") || (provider === "claude" && claudeFast)) ? <Zap size={14} /> : provider === "codex" ? <Code2 size={14} /> : <Bot size={14} />}
             {displayModel}
             <span className="model-effort-inline">{displayEffort}</span>
             <ChevronDown size={13} />
@@ -2913,6 +2914,18 @@ function ProviderMenu({
         ))}
 
         <div className="menu-divider" />
+        {providerProfiles.length > 0 ? (
+          <>
+            {providerProfiles.map((profile) => (
+              <button key={profile.id} type="button" title={profileSummary(profile)} onClick={() => onSelectLaunchProfile(provider, profile.id)} onMouseEnter={() => onSubmenuChange(null)}>
+                {provider === "codex" ? <Zap size={16} /> : <Bot size={16} />}
+                <span>{profile.name}</span>
+                {selectedProfileId === profile.id ? <Check size={16} /> : null}
+              </button>
+            ))}
+            <div className="menu-divider" />
+          </>
+        ) : null}
         <button
           className={activeSubmenu === providerSubmenu ? "active" : ""}
           type="button"
@@ -2920,7 +2933,10 @@ function ProviderMenu({
           onMouseEnter={() => onSubmenuChange(providerSubmenu)}
         >
           {provider === "codex" ? <Zap size={16} /> : <Bot size={16} />}
-          <span>{provider === "codex" ? codexModelFullLabel(codexModel) : claudeModelLabel(claudeModel)}</span>
+          <span>{(() => {
+            const modelName = provider === "codex" ? codexModelFullLabel(codexModel) : claudeModelFullLabel(claudeModel);
+            return selectedProfileId ? modelName : modelName;
+          })()}</span>
           <ChevronRight size={15} />
         </button>
         {provider === "codex" ? (
@@ -2937,10 +2953,7 @@ function ProviderMenu({
         ) : (
           <button type="button" onClick={() => onSelectClaudeFast(!claudeFast)} onMouseEnter={() => onSubmenuChange(null)}>
             <Zap size={16} />
-            <span className="menu-copy">
-              <strong>Fast</strong>
-              <small>{claudeFast ? "已开启，更快响应" : "关闭，常规响应"}</small>
-            </span>
+            <span>Fast</span>
             {claudeFast ? <Check size={16} /> : null}
           </button>
         )}
@@ -2948,18 +2961,6 @@ function ProviderMenu({
 
       {activeSubmenu === "codexModel" ? (
         <div className="floating-menu model-submenu codex-model-submenu">
-          <p className="menu-kicker">启动方式</p>
-          {providerProfiles.map((profile) => (
-            <button key={profile.id} title={profileSummary(profile)} type="button" onClick={() => onSelectLaunchProfile("codex", profile.id)}>
-              <Zap size={16} />
-              <span className="menu-copy">
-                <strong>{profile.name}</strong>
-                <small>{profile.model || profile.command || "Codex profile"}</small>
-              </span>
-              {selectedProfileId === profile.id ? <Check size={16} /> : null}
-            </button>
-          ))}
-          {providerProfiles.length > 0 ? <div className="menu-divider" /> : null}
           <p className="menu-kicker">模型</p>
           {codexModelOptions.map((option) => (
             <button key={option.value} type="button" onClick={() => { onSelectLaunchProfile("codex", null); onSelectCodexModel(option.value); }}>
@@ -2994,18 +2995,6 @@ function ProviderMenu({
 
       {activeSubmenu === "claudeModel" ? (
         <div className="floating-menu model-submenu claude-model-submenu">
-          <p className="menu-kicker">启动方式</p>
-          {providerProfiles.map((profile) => (
-            <button key={profile.id} title={profileSummary(profile)} type="button" onClick={() => onSelectLaunchProfile("claude", profile.id)}>
-              <Bot size={16} />
-              <span className="menu-copy">
-                <strong>{profile.name}</strong>
-                <small>{profile.model || profile.command || "Claude profile"}</small>
-              </span>
-              {selectedProfileId === profile.id ? <Check size={16} /> : null}
-            </button>
-          ))}
-          {providerProfiles.length > 0 ? <div className="menu-divider" /> : null}
           <p className="menu-kicker">Claude 模型</p>
           {claudeModelOptions.map((option) => (
             <button key={option.value} type="button" onClick={() => { onSelectLaunchProfile("claude", null); onSelectClaudeModel(option.value); }}>
@@ -3744,7 +3733,7 @@ function branchMatchesQuery(branch: BranchInfo, query: string): boolean {
 }
 
 function codexModelLabel(model: CodexModelId): string {
-  return model === "gpt-5.4" ? "5.4" : "5.5";
+  return model === "gpt-5.4" ? "Codex 5.4" : "Codex 5.5";
 }
 
 function codexModelFullLabel(model: CodexModelId): string {
@@ -3756,7 +3745,11 @@ function claudeModelLabel(model: ClaudeModelId): string {
   if (model === "opus-1m") return "Opus 1M";
   if (model === "haiku") return "Haiku";
   if (model === "sonnet") return "Sonnet";
-  return "Claude";
+  return "Sonnet";
+}
+
+function claudeModelFullLabel(model: ClaudeModelId): string {
+  return claudeModelOptions.find((option) => option.value === model)?.label ?? "default";
 }
 
 function effortLabel(effort: "low" | "medium" | "high" | "max"): string {
@@ -4604,7 +4597,7 @@ function SettingsView({
     { key: "hooks", icon: History, label: "钩子" },
     { key: "connections", icon: Search, label: "连接" },
     { key: "git", icon: GitBranch, label: "Git" },
-    { key: "environment", icon: Laptop, label: "环境" },
+    { key: "environment", icon: Laptop, label: "模型" },
     { key: "worktrees", icon: CornerUpRight, label: "工作树" },
     { key: "browser", icon: Bot, label: "浏览器" },
     { key: "archived", icon: Archive, label: "已归档对话" },
@@ -4816,7 +4809,7 @@ function EnvironmentSettings({
   onSettingsChange: (settings: AgentSettings) => void;
 }) {
   const [settings, setSettings] = useState<AgentSettings>(() => normalizeRendererSettings(initialSettings));
-  const [status, setStatus] = useState("配置保存在 ~/\.codingx/agent-settings.json");
+  const [status, setStatus] = useState("配置保存在 ~/.coda/agent-settings.json");
 
   useEffect(() => {
     setSettings(normalizeRendererSettings(initialSettings));
@@ -4907,7 +4900,7 @@ function EnvironmentSettings({
 
   return (
     <>
-      <h2>环境</h2>
+      <h2>模型</h2>
       <section className="settings-group no-card env-intro">
         <h3>Agent 启动方式</h3>
         <p>每个启动方式包含命令、参数、模型、effort 和专属环境变量；模型选择器中可以直接选择不同的 Claude 或 Codex profile。</p>
