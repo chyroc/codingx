@@ -1,6 +1,0 @@
-interface:
-  display_name: "Worktree Linear Commit"
-  short_description: "Squash a worktree into master as one linear commit"
-  default_prompt: "Use $worktree-linear-commit to squash the current worktree into master as one linear commit."
-policy:
-  allow_implicit_invocation: false

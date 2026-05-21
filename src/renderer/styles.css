@@ -90,7 +90,7 @@ button {
 .codex-sidebar {
   position: relative;
   display: flex;
-  flex: 0 0 430px;
+  flex: 0 0 350px;
   flex-direction: column;
   height: 100vh;
   min-width: 300px;
@@ -218,8 +218,8 @@ button {
 
 .primary-nav {
   display: grid;
-  gap: 2px;
-  padding-top: 22px;
+  gap: 1px;
+  padding-top: 18px;
 }
 
 .primary-nav button,
@@ -227,13 +227,13 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 31px;
   padding: 0 10px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: #26292c;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 560;
   letter-spacing: 0;
 }
@@ -251,17 +251,17 @@ button {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding-top: 73px;
+  padding-top: 18px;
 }
 
 .chat-list-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 26px;
+  height: 24px;
   padding: 0 18px 0 17px;
   color: #a7aaad;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -544,7 +544,7 @@ button {
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 32px;
+  height: 31px;
   padding: 0 3px 0 1px;
   border-radius: 9px;
   color: #2f3337;
@@ -560,9 +560,9 @@ button {
   min-width: 0;
   overflow: hidden;
   flex: 1 1 auto;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 450;
-  line-height: 32px;
+  line-height: 31px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -580,8 +580,8 @@ button {
 
 .conversation-time {
   flex: 0 0 auto;
-  font-size: 14px;
-  line-height: 32px;
+  font-size: 13px;
+  line-height: 31px;
   white-space: nowrap;
 }
 
@@ -3020,7 +3020,7 @@ button {
 
 @media (max-width: 1040px) {
   .codex-sidebar {
-    flex-basis: 286px;
+    flex-basis: 300px;
   }
 
   .empty-center {

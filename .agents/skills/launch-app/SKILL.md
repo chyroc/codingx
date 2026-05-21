@@ -1,5 +1,5 @@
 ---
-name: codingx-launch
+name: launch-app
 description: Use when the user asks to start, run, boot, restart, or verify the CodingX Electron development app in this repository. Trigger for phrases like "启动 app", "本地启动一下", "run the app", "open CodingX", or when debugging whether the renderer, Electron window, or automation server is up. This skill covers dependency checks, clean install choices, dev-server startup, port discovery, process verification, health checks, and common startup failures.
 ---
 
@@ -102,7 +102,181 @@ Confirm Electron is running:
 ps aux | rg 'node_modules/electron|scripts/dev.mjs|vite' | rg -v rg
 ```
 
-Report the renderer URL, automation URL, and whether Electron processes are present. If the app window is important and the in-app Browser plugin is available, use it for local web targets; use desktop automation only when the user needs macOS window-level confirmation.
+Report the renderer URL, automation URL, and whether Electron processes are present.
+
+## Interacting With the App (UI Automation Protocol)
+
+**IMPORTANT: Do NOT use chrome-devtools MCP or any browser-based tools (navigate_page, take_snapshot, click, etc.) for this app.** Always use the project's built-in automation HTTP protocol at `POST /automation`.
+
+The automation server exposes a JSON-RPC-style HTTP API. All commands are sent as POST requests to `http://127.0.0.1:<automation-port>/automation` with this body shape:
+
+```json
+{
+  "id": "<unique-id>",
+  "command": "<command-name>",
+  "params": { ... }
+}
+```
+
+### Taking Screenshots
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"screenshot","params":{}}' | jq -r '.data.base64' | base64 -d > /tmp/app-screenshot.png
+```
+
+Then use `Read` on the resulting PNG to see the app window.
+
+For element screenshots:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"screenshot.element","params":{"selector":".some-class"}}' | jq -r '.data.base64' | base64 -d > /tmp/element.png
+```
+
+### Querying the DOM
+
+Get a DOM snapshot (tree structure with roles, classes, text):
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"query.snapshot","params":{"root":"body","depth":4}}'
+```
+
+Query a specific element:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"query.element","params":{"selector":".my-element"}}'
+```
+
+Query multiple elements:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"query.elements","params":{"selector":"button","limit":20}}'
+```
+
+Check if an element exists:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"query.exists","params":{"selector":"role=dialog"}}'
+```
+
+Get element text:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"query.text","params":{"selector":".message-content"}}'
+```
+
+### Selectors
+
+Selectors support these prefixes:
+- Plain CSS: `".class"`, `"#id"`, `"button[type=submit]"`
+- `aria=<label>`: matches `[aria-label="<label>"]`
+- `role=<role>`: matches `[role="<role>"]`
+- `text=<exact>`: matches elements whose `textContent.trim()` equals the text
+
+### Performing Actions
+
+Click an element:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.click","params":{"selector":"text=New Chat"}}'
+```
+
+Type text (character by character, simulates keyboard):
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.type","params":{"selector":"textarea","text":"hello","clear":true}}'
+```
+
+Fill a field (sets value directly, faster):
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.fill","params":{"selector":"input.search","text":"query"}}'
+```
+
+Press a key:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.press","params":{"key":"Enter"}}'
+```
+
+With modifiers:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.press","params":{"key":"a","modifiers":["meta"]}}'
+```
+
+Scroll:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.scroll","params":{"selector":".scrollable","deltaY":300}}'
+```
+
+Hover:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"action.hover","params":{"selector":".menu-item"}}'
+```
+
+### Waiting
+
+Wait for an element to appear:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"wait.element","params":{"selector":".loaded","timeout":5000}}'
+```
+
+Wait for text content:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"wait.text","params":{"text":"Ready","timeout":5000}}'
+```
+
+Wait for app idle (no spinners):
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"wait.idle","params":{"timeout":10000}}'
+```
+
+### App State
+
+Get window info:
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"app.window","params":{}}'
+```
+
+Get app UI state (sidebar collapsed, settings open, etc.):
+
+```bash
+curl -sS http://127.0.0.1:47321/automation -d '{"id":"1","command":"app.state","params":{}}'
+```
+
+### Full Command List
+
+| Command | Description |
+|---------|-------------|
+| `screenshot` | Full window screenshot (returns base64) |
+| `screenshot.element` | Element screenshot by selector |
+| `query.element` | Single element info |
+| `query.elements` | Multiple elements info |
+| `query.bounds` | Element bounding rect |
+| `query.styles` | Computed style properties |
+| `query.text` | Element text content |
+| `query.exists` | Check element existence |
+| `query.snapshot` | DOM tree snapshot |
+| `action.click` | Click element |
+| `action.dblclick` | Double-click element |
+| `action.type` | Type text character by character |
+| `action.fill` | Set input value directly |
+| `action.press` | Press key/combo |
+| `action.scroll` | Scroll element or window |
+| `action.drag` | Drag from one point/element to another |
+| `action.hover` | Hover over element |
+| `action.focus` | Focus element |
+| `wait.element` | Wait for element visible/hidden |
+| `wait.text` | Wait for text to appear |
+| `wait.idle` | Wait for no active spinners |
+| `app.window` | Window bounds and title |
+| `app.state` | App UI state summary |
 
 ## Restarting Or Pinning Ports
 
@@ -150,3 +324,8 @@ App 已启动。
 ```
 
 When startup fails, include the failing command, the exact error line, and the next concrete command to try.
+
+## Important: Tool Choice
+
+- **Use**: `curl` + automation protocol for all UI interaction (screenshots, clicks, DOM queries)
+- **Do NOT use**: chrome-devtools MCP tools (`navigate_page`, `take_snapshot`, `click`, `fill`, etc.) — they connect to a separate browser, not the Electron app window

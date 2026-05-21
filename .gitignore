@@ -4,4 +4,4 @@ dist-electron/
 .DS_Store
 .env
 *.log
-.claude/
+.claude/worktrees
