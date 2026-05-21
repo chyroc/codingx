@@ -1,4 +1,5 @@
 import type { AgentSettings, BranchInfo, ChatAttachment, ChatChunk, ChatRequest, ChatResult, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "./shared/agent";
+import type { PerfDumpOptions, PerfEvent, PerfStoredEvent, PerfSummary } from "./shared/perf";
 
 declare global {
   interface Window {
@@ -20,6 +21,9 @@ declare global {
       updateSessionState?(sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]>;
       openSessionInFinder?(sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean>;
       openPath?(request: OpenPathRequest): Promise<boolean>;
+      recordPerf?(events: PerfEvent[]): void;
+      dumpPerf?(options?: PerfDumpOptions): Promise<PerfStoredEvent[]>;
+      summarizePerf?(): Promise<PerfSummary>;
       onChatChunk(callback: (chunk: ChatChunk) => void): () => void;
     };
   }

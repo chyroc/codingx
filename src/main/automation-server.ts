@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { BrowserWindow } from "electron";
 import type { AutomationErrorCode, AutomationRequest, AutomationResponse, DOMSnapshot, ElementInfo, Rect } from "../shared/automation-protocol.js";
+import { getPerfStore } from "./perf-store.js";
+import type { PerfDumpOptions, PerfEventKind } from "../shared/perf.js";
 
 interface AutomationServerOptions {
   port?: number;
@@ -583,6 +585,25 @@ async function handleAppState(win: BrowserWindow): Promise<unknown> {
   })()`);
 }
 
+async function handlePerfDump(_win: BrowserWindow, params: Record<string, unknown>): Promise<unknown> {
+  const store = getPerfStore();
+  if (!store) throw new AutomationError("INTERNAL_ERROR", "perf store not initialized");
+  const options: PerfDumpOptions = {};
+  if (typeof params.limit === "number") options.limit = params.limit;
+  if (typeof params.sinceMs === "number") options.sinceMs = params.sinceMs;
+  if (Array.isArray(params.kinds)) {
+    options.kinds = params.kinds.filter((k): k is PerfEventKind => typeof k === "string") as PerfEventKind[];
+  }
+  const events = await store.dump(options);
+  return { events, count: events.length, instance: store.instance, filePath: store.filePath, enabled: store.enabled };
+}
+
+async function handlePerfSummary(_win: BrowserWindow): Promise<unknown> {
+  const store = getPerfStore();
+  if (!store) throw new AutomationError("INTERNAL_ERROR", "perf store not initialized");
+  return store.summary();
+}
+
 // --- Command Dispatcher ---
 
 const commands: Record<string, CommandHandler> = {
@@ -608,7 +629,9 @@ const commands: Record<string, CommandHandler> = {
   "wait.text": handleWaitText,
   "wait.idle": handleWaitIdle,
   "app.window": handleAppWindow,
-  "app.state": handleAppState
+  "app.state": handleAppState,
+  "perf.dump": handlePerfDump,
+  "perf.summary": handlePerfSummary
 };
 
 // --- HTTP Server ---

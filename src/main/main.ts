@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import type { AgentSettings, BranchInfo, ChatAttachment, ChatAttachmentSource, ChatChunk, ChatRequest, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, ProjectInfo, ProviderId, RuntimeStatus, SessionStatePatch, SessionTranscript } from "../shared/agent.js";
 import { getAgentAdapter } from "./agents/index.js";
 import { addProjectPath, listProjects } from "./project-store.js";
@@ -14,6 +14,8 @@ import { updateSessionState } from "./session-state-store.js";
 import { providerEnvFromSettings, providerLaunchProfileFromSettings, readAgentSettings, writeAgentSettings } from "./settings-store.js";
 import { resolveAgentWorkdir } from "./worktree.js";
 import { startAutomationServer } from "./automation-server.js";
+import { initPerfStore } from "./perf-store.js";
+import type { PerfDumpOptions, PerfEvent } from "../shared/perf.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -21,6 +23,11 @@ const execFileAsync = promisify(execFile);
 let mainWindow: BrowserWindow | undefined;
 let ipcHandlersRegistered = false;
 const developmentInstanceId = configureDevelopmentInstance();
+const perfStore = initPerfStore({
+  instance: developmentInstanceId,
+  // Default on in dev unless CODINGX_PERF=0; never on for packaged builds.
+  enabled: !app.isPackaged && Boolean(developmentInstanceId) && process.env.CODINGX_PERF !== "0"
+});
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -106,7 +113,28 @@ function registerIpcHandlers(): void {
   if (ipcHandlersRegistered) return;
   ipcHandlersRegistered = true;
 
-  ipcMain.handle("agent:chat", async (event, request: ChatRequest) => {
+  const handle = <Args extends unknown[], Result>(
+    channel: string,
+    listener: (event: IpcMainInvokeEvent, ...args: Args) => Promise<Result> | Result
+  ): void => {
+    const wrapped = perfStore.wrapHandler(channel, listener as unknown as (...args: unknown[]) => unknown);
+    ipcMain.handle(channel, wrapped as unknown as Parameters<typeof ipcMain.handle>[1]);
+  };
+
+  ipcMain.handle("perf:record", async (_event, events: PerfEvent[]) => {
+    await perfStore.append(Array.isArray(events) ? events : []);
+    return { ok: true };
+  });
+
+  ipcMain.handle("perf:dump", async (_event, options: PerfDumpOptions | undefined) => {
+    return perfStore.dump(options || {});
+  });
+
+  ipcMain.handle("perf:summary", async () => {
+    return perfStore.summary();
+  });
+
+  handle("agent:chat", async (event, request: ChatRequest) => {
     const adapter = await getAgentAdapter(request.provider);
     const settings = await readAgentSettings();
     const launchProfile = providerLaunchProfileFromSettings(settings, request.provider, request.launchProfileId);
@@ -116,25 +144,25 @@ function registerIpcHandlers(): void {
     return adapter.run({ ...runnableRequest, env: providerEnv, launchProfile }, emit);
   });
 
-  ipcMain.handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
+  handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
     const [claude, codex] = await Promise.all([hasNodePackage("@anthropic-ai/claude-agent-sdk"), hasNodePackage("@openai/codex")]);
     return { claude, codex, cwd: process.cwd() };
   });
 
-  ipcMain.handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
+  handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
     return scanLocalSessions(options?.limit ?? 50);
   });
 
-  ipcMain.handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null> => {
+  handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null> => {
     return loadSessionTranscript(sessionId, provider, sourcePath);
   });
 
-  ipcMain.handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {
+  handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {
     updateSessionState(provider, sessionId, patch);
     return scanLocalSessions(50);
   });
 
-  ipcMain.handle("sessions:open-in-finder", async (_event, sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => {
+  handle("sessions:open-in-finder", async (_event, sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => {
     const filePath = findLocalSessionFile(sessionId, provider);
     if (filePath) {
       shell.showItemInFolder(filePath);
@@ -149,15 +177,15 @@ function registerIpcHandlers(): void {
     return false;
   });
 
-  ipcMain.handle("paths:open", async (_event, request: OpenPathRequest): Promise<boolean> => {
+  handle("paths:open", async (_event, request: OpenPathRequest): Promise<boolean> => {
     return openPathWithTarget(request);
   });
 
-  ipcMain.handle("projects:list", async (): Promise<ProjectInfo[]> => {
+  handle("projects:list", async (): Promise<ProjectInfo[]> => {
     return listProjects(process.cwd());
   });
 
-  ipcMain.handle("projects:add-directory", async (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => {
+  handle("projects:add-directory", async (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => {
     const window = mainWindow;
     const result = window
       ? await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] })
@@ -171,21 +199,21 @@ function registerIpcHandlers(): void {
     return { projects: await addProjectPath(selectedPath, process.cwd()), selectedPath };
   });
 
-  ipcMain.handle("branches:list", async (_event, cwd: string): Promise<BranchInfo[]> => {
+  handle("branches:list", async (_event, cwd: string): Promise<BranchInfo[]> => {
     return listGitBranches(cwd);
   });
 
-  ipcMain.handle("branches:checkout", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
+  handle("branches:checkout", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
     await checkoutGitBranch(cwd, branch);
     return listGitBranches(cwd);
   });
 
-  ipcMain.handle("branches:create", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
+  handle("branches:create", async (_event, cwd: string, branch: string): Promise<BranchInfo[]> => {
     await createGitBranch(cwd, branch);
     return listGitBranches(cwd);
   });
 
-  ipcMain.handle("attachments:select", async (): Promise<ChatAttachment[]> => {
+  handle("attachments:select", async (): Promise<ChatAttachment[]> => {
     const window = mainWindow;
     const result = window
       ? await dialog.showOpenDialog(window, { properties: ["openFile", "multiSelections"] })
@@ -195,7 +223,7 @@ function registerIpcHandlers(): void {
     return Promise.all(result.filePaths.map((filePath) => attachmentFromPath(filePath, "dialog")));
   });
 
-  ipcMain.handle("attachments:save-clipboard", async (_event, payloads: ClipboardAttachmentPayload[]): Promise<ChatAttachment[]> => {
+  handle("attachments:save-clipboard", async (_event, payloads: ClipboardAttachmentPayload[]): Promise<ChatAttachment[]> => {
     const tempDir = join(app.getPath("temp"), "codingx-attachments");
     await mkdir(tempDir, { recursive: true });
 
@@ -209,11 +237,11 @@ function registerIpcHandlers(): void {
     );
   });
 
-  ipcMain.handle("settings:get", async (): Promise<AgentSettings> => {
+  handle("settings:get", async (): Promise<AgentSettings> => {
     return readAgentSettings();
   });
 
-  ipcMain.handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
+  handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
     return writeAgentSettings(settings);
   });
 }
