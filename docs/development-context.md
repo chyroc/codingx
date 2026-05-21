@@ -24,12 +24,7 @@ npm run build
 
 `npm run dev` supports running multiple development instances at the same time. It automatically picks an available Vite port starting at `5173`, passes the matching `VITE_DEV_SERVER_URL` to Electron, and isolates Electron `userData` per dev instance. Local dev enables the UI automation HTTP protocol by default with `CODINGX_AUTOMATION=1` and picks an available automation port starting at `47321`. To pin ports manually, set `CODINGX_DEV_PORT` or `CODINGX_AUTOMATION_PORT`; to disable automation, set `CODINGX_AUTOMATION=0`.
 
-On this machine, Node is commonly available through:
-
-```bash
-PATH=npm run typecheck
-PATH=npm run build
-```
+Ensure Node is available in your PATH (e.g. via nvm or your system install) before running these commands.
 
 `npm run build` can print existing HeroUI CSS minify warnings. Treat those as non-blocking only when the build exits successfully.
 

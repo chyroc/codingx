@@ -41,10 +41,10 @@ npm install
 
 After any install, check `git status --short`. If the only change is lockfile metadata churn caused by installation and the user's request was only to start the app, do not commit that churn. Restore only changes you made and do not discard unrelated user work.
 
-If `node` or `npm` is not visible in the Codex shell, try a login shell or the local nvm Node path documented in `docs/development-context.md`, for example:
+If `node` or `npm` is not visible in the Codex shell, try a login shell or ensure Node is available via nvm or your system PATH:
 
 ```bash
-PATH=npm run dev
+npm run dev
 ```
 
 If `node` is not found, source your nvm setup or use the full path to the installed Node binary.
