@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, normalize, sep } from "node:path";
 import type { ProjectInfo } from "../shared/agent.js";
+import { isClaudeWorktreePath, resolveProjectName } from "../shared/worktree-path.js";
 
 const configDir = join(homedir(), "\.codingx");
 const projectsFile = join(configDir, "projects.json");
@@ -74,13 +75,13 @@ function isVisibleDuplicateProject(project: string, defaultPath: string): boolea
 }
 
 function isSameDefaultProject(project: string, defaultPath: string): boolean {
-  return project !== defaultPath && basename(project) === basename(defaultPath);
+  return project !== defaultPath && resolveProjectName(project) === resolveProjectName(defaultPath);
 }
 
 function isCodexWorktreeProjectPath(path: string): boolean {
   const normalized = normalizeProjectPath(path);
   const worktreesRoot = normalizeProjectPath(join(homedir(), ".codex", "worktrees"));
-  return normalized === worktreesRoot || normalized.startsWith(`${worktreesRoot}${sep}`);
+  return normalized === worktreesRoot || normalized.startsWith(`${worktreesRoot}${sep}`) || isClaudeWorktreePath(normalized);
 }
 
 function normalizeProjectPath(path: string): string {
@@ -90,6 +91,6 @@ function normalizeProjectPath(path: string): string {
 function projectInfoFromPath(path: string): ProjectInfo {
   return {
     path,
-    name: basename(path) || path
+    name: resolveProjectName(path)
   };
 }

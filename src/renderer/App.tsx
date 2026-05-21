@@ -42,6 +42,7 @@ import {
   Zap
 } from "lucide-react";
 import type { AgentEnvironmentVariable, AgentLaunchProfile, AgentMessage, AgentPermissionMode, AgentRunMode, AgentSettings, AgentShortcutSettings, BranchInfo, BranchSelectionMode, ChatAttachment, ChatChunk, ClipboardAttachmentPayload, LocalSession, OpenPathRequest, OpenTargetAppId, ProjectInfo, ProviderId, SessionImage, SessionItem, SessionStatePatch, SessionTranscript, SessionTurn } from "../shared/agent";
+import { resolveProjectName } from "../shared/worktree-path";
 
 const providerCopy: Record<ProviderId, { name: string; subtitle: string; model: string }> = {
   claude: {
@@ -389,7 +390,7 @@ export function App() {
   const activeProvider = providerCopy[provider];
   const launchProfiles = agentSettings.launchProfiles;
   const selectedLaunchProfile = selectedProfile(launchProfiles[provider], selectedLaunchProfiles[provider]);
-  const compactCwd = cwd.split("/").filter(Boolean).at(-1) || "codingx";
+  const compactCwd = resolveProjectName(cwd);
   const projectOptions = useMemo(() => ensureCurrentProject(projects, cwd), [cwd, projects]);
 
   useEffect(() => {
@@ -4387,15 +4388,14 @@ function formatRelativeTime(timestamp: number): string {
 
 function ensureCurrentProject(projects: ProjectInfo[], cwd: string): ProjectInfo[] {
   const currentProject = projectInfoFromPath(cwd);
-  const hasCurrent = projects.some((project) => project.path === cwd);
+  const hasCurrent = projects.some((project) => project.path === cwd || project.name === currentProject.name);
   return hasCurrent ? projects : [currentProject, ...projects];
 }
 
 function projectInfoFromPath(path: string): ProjectInfo {
-  const parts = path.split("/").filter(Boolean);
   return {
     path,
-    name: parts.at(-1) || path || "codingx"
+    name: resolveProjectName(path)
   };
 }
 
