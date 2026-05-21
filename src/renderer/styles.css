@@ -638,6 +638,12 @@ button {
   pointer-events: auto;
 }
 
+.conversation-row.pinned .conversation-pin-button {
+  opacity: 1;
+  pointer-events: auto;
+  color: #2897ff;
+}
+
 .conversation-row-menu {
   position: absolute;
   top: 4px;

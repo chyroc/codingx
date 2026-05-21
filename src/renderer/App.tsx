@@ -867,19 +867,27 @@ export function App() {
 
   async function updateLocalSessionState(session: LocalSession, patch: SessionStatePatch) {
     const updateSessionState = window.codingx?.updateSessionState;
-    if (!updateSessionState) {
-      setSessions((current) => current.map((item) => (sameSession(item, session) ? { ...item, ...patch } : item)));
-      setSelectedSession((current) => (current && sameSession(current, session) ? { ...current, ...patch } : current));
-      return;
-    }
 
-    const nextSessions = await updateSessionState(session.id, session.provider, patch);
-    applySessionList(nextSessions);
+    // Optimistic update: apply patch to local state immediately so the UI feels instant.
+    const optimisticPatch: Partial<LocalSession> = { ...patch };
+    if ("pinned" in patch) {
+      optimisticPatch.pinned = patch.pinned;
+      optimisticPatch.pinnedAt = patch.pinned ? Date.now() : undefined;
+    }
+    setSessions((current) => current.map((item) => (sameSession(item, session) ? { ...item, ...optimisticPatch } : item)));
+    setSelectedSession((current) => (current && sameSession(current, session) ? { ...current, ...optimisticPatch } : current));
+
     if (typeof patch.name === "string") {
       const nextTitle = patch.name;
       transcriptCacheRef.current.delete(sessionKey(session));
       setSelectedTranscript((current) => (current?.id === session.id && current.provider === session.provider ? { ...current, title: nextTitle } : current));
     }
+
+    if (!updateSessionState) return;
+
+    // Persist to disk in background; no need to block the UI on a full re-scan.
+    const nextSessions = await updateSessionState(session.id, session.provider, patch);
+    applySessionList(nextSessions);
   }
 
   async function updateSessionStateById(providerId: ProviderId, sessionId: string, patch: SessionStatePatch) {
