@@ -7,6 +7,81 @@ const PERF_MAX_BUFFER = 500;
 const perfBuffer: PerfEvent[] = [];
 let perfFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
+// ---------------------------------------------------------------------------
+// IPC request coalescing + TTL cache
+// ---------------------------------------------------------------------------
+
+const CHANNEL_CACHE_TTL: Record<string, number> = {
+  "agent:runtime-status": 5000,
+  "projects:list": 2000,
+  "settings:get": 3000,
+  "branches:list": 2000,
+  "sessions:scan-local": 1500,
+};
+
+const INVALIDATION_MAP: Record<string, string[]> = {
+  "sessions:update-state": ["sessions:scan-local"],
+  "projects:add-directory": ["projects:list"],
+  "branches:checkout": ["branches:list"],
+  "branches:create": ["branches:list"],
+  "settings:update": ["settings:get"],
+};
+
+const inflight = new Map<string, Promise<unknown>>();
+const ipcCache = new Map<string, { value: unknown; expiry: number }>();
+
+function coalescedKey(channel: string, args: unknown[]): string {
+  return args.length === 0 ? channel : `${channel}\0${JSON.stringify(args)}`;
+}
+
+function invalidateChannel(channel: string): void {
+  for (const key of ipcCache.keys()) {
+    if (key === channel || key.startsWith(`${channel}\0`)) {
+      ipcCache.delete(key);
+    }
+  }
+}
+
+async function invokeCoalesced<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
+  // Invalidate related caches for write operations
+  const toInvalidate = INVALIDATION_MAP[channel];
+  if (toInvalidate) {
+    for (const ch of toInvalidate) invalidateChannel(ch);
+  }
+
+  const key = coalescedKey(channel, args);
+  const ttl = CHANNEL_CACHE_TTL[channel];
+
+  // Check TTL cache
+  if (ttl) {
+    const cached = ipcCache.get(key);
+    if (cached && cached.expiry > Date.now()) {
+      return cached.value as T;
+    }
+  }
+
+  // Coalesce with inflight request
+  const existing = inflight.get(key);
+  if (existing) return existing as Promise<T>;
+
+  const promise = invokeTimed<T>(channel, ...args).then(
+    (result) => {
+      inflight.delete(key);
+      if (ttl) {
+        ipcCache.set(key, { value: result, expiry: Date.now() + ttl });
+      }
+      return result;
+    },
+    (err) => {
+      inflight.delete(key);
+      throw err;
+    }
+  );
+
+  inflight.set(key, promise);
+  return promise;
+}
+
 function pushPerfEvents(events: PerfEvent[]): void {
   if (events.length === 0) return;
   for (const event of events) {
@@ -66,22 +141,22 @@ async function invokeTimed<T = unknown>(channel: string, ...args: unknown[]): Pr
 
 contextBridge.exposeInMainWorld("codingx", {
   chat: (request: ChatRequest): Promise<ChatResult> => invokeTimed("agent:chat", request),
-  runtimeStatus: (): Promise<RuntimeStatus> => invokeTimed("agent:runtime-status"),
-  listProjects: (): Promise<ProjectInfo[]> => invokeTimed("projects:list"),
-  addProjectDirectory: (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => invokeTimed("projects:add-directory"),
-  listBranches: (cwd: string): Promise<BranchInfo[]> => invokeTimed("branches:list", cwd),
-  checkoutBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => invokeTimed("branches:checkout", cwd, branch),
-  createBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => invokeTimed("branches:create", cwd, branch),
+  runtimeStatus: (): Promise<RuntimeStatus> => invokeCoalesced("agent:runtime-status"),
+  listProjects: (): Promise<ProjectInfo[]> => invokeCoalesced("projects:list"),
+  addProjectDirectory: (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => invokeCoalesced("projects:add-directory"),
+  listBranches: (cwd: string): Promise<BranchInfo[]> => invokeCoalesced("branches:list", cwd),
+  checkoutBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => invokeCoalesced("branches:checkout", cwd, branch),
+  createBranch: (cwd: string, branch: string): Promise<BranchInfo[]> => invokeCoalesced("branches:create", cwd, branch),
   selectAttachments: (): Promise<ChatAttachment[]> => invokeTimed("attachments:select"),
   saveClipboardAttachments: (payloads: ClipboardAttachmentPayload[]): Promise<ChatAttachment[]> => invokeTimed("attachments:save-clipboard", payloads),
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
-  getSettings: (): Promise<AgentSettings> => invokeTimed("settings:get"),
-  updateSettings: (settings: AgentSettings): Promise<AgentSettings> => invokeTimed("settings:update", settings),
-  scanLocalSessions: (options?: { limit?: number }): Promise<LocalSession[]> => invokeTimed("sessions:scan-local", options),
+  getSettings: (): Promise<AgentSettings> => invokeCoalesced("settings:get"),
+  updateSettings: (settings: AgentSettings): Promise<AgentSettings> => invokeCoalesced("settings:update", settings),
+  scanLocalSessions: (options?: { limit?: number }): Promise<LocalSession[]> => invokeCoalesced("sessions:scan-local", options),
   loadSessionTranscript: (sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null> =>
-    invokeTimed("sessions:load-transcript", sessionId, provider, sourcePath),
+    invokeCoalesced("sessions:load-transcript", sessionId, provider, sourcePath),
   updateSessionState: (sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> =>
-    invokeTimed("sessions:update-state", sessionId, provider, patch),
+    invokeCoalesced("sessions:update-state", sessionId, provider, patch),
   openSessionInFinder: (sessionId: string, provider: ProviderId, cwd?: string): Promise<boolean> => invokeTimed("sessions:open-in-finder", sessionId, provider, cwd),
   openPath: (request: OpenPathRequest): Promise<boolean> => invokeTimed("paths:open", request),
   recordPerf: (events: PerfEvent[]): void => {

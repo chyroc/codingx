@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { access, mkdir, stat, writeFile } from "node:fs/promises";
+import { watch, type FSWatcher } from "node:fs";
 import { execFile } from "node:child_process";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -28,6 +29,46 @@ const perfStore = initPerfStore({
   // Default on in dev unless CODINGX_PERF=0; never on for packaged builds.
   enabled: !app.isPackaged && Boolean(developmentInstanceId) && process.env.CODINGX_PERF !== "0"
 });
+
+// ---------------------------------------------------------------------------
+// TTL cache for expensive IPC handlers
+// ---------------------------------------------------------------------------
+
+interface TtlCache<T> {
+  get(): T | undefined;
+  set(value: T): void;
+  invalidate(): void;
+}
+
+function createTtlCache<T>(ttlMs: number): TtlCache<T> {
+  let cached: { value: T; expiry: number } | null = null;
+  return {
+    get() {
+      if (cached && cached.expiry > Date.now()) return cached.value;
+      cached = null;
+      return undefined;
+    },
+    set(value: T) {
+      cached = { value, expiry: Date.now() + ttlMs };
+    },
+    invalidate() {
+      cached = null;
+    }
+  };
+}
+
+const projectsCache = createTtlCache<ProjectInfo[]>(10_000);
+const settingsCache = createTtlCache<AgentSettings>(10_000);
+const runtimeStatusCache = createTtlCache<RuntimeStatus>(5_000);
+const sessionsCache = createTtlCache<LocalSession[]>(2_000);
+
+function watchFileForInvalidation(filePath: string, cache: TtlCache<unknown>): void {
+  try {
+    watch(filePath, () => cache.invalidate());
+  } catch {
+    // File may not exist yet; that's fine.
+  }
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -74,6 +115,10 @@ function configureDevelopmentInstance(): string | null {
 
 app.whenReady().then(async () => {
   registerIpcHandlers();
+
+  watchFileForInvalidation(join(homedir(), ".codingx", "projects.json"), projectsCache);
+  watchFileForInvalidation(join(homedir(), ".codingx", "agent-settings.json"), settingsCache);
+
   createWindow();
 
   if (process.env.CODINGX_AUTOMATION === "1" && mainWindow) {
@@ -145,12 +190,20 @@ function registerIpcHandlers(): void {
   });
 
   handle("agent:runtime-status", async (): Promise<RuntimeStatus> => {
+    const cached = runtimeStatusCache.get();
+    if (cached) return cached;
     const [claude, codex] = await Promise.all([hasNodePackage("@anthropic-ai/claude-agent-sdk"), hasNodePackage("@openai/codex")]);
-    return { claude, codex, cwd: process.cwd() };
+    const result: RuntimeStatus = { claude, codex, cwd: process.cwd() };
+    runtimeStatusCache.set(result);
+    return result;
   });
 
   handle("sessions:scan-local", async (_event, options?: { limit?: number }): Promise<LocalSession[]> => {
-    return scanLocalSessions(options?.limit ?? 50);
+    const cached = sessionsCache.get();
+    if (cached) return cached;
+    const result = scanLocalSessions(options?.limit ?? 50);
+    sessionsCache.set(result);
+    return result;
   });
 
   handle("sessions:load-transcript", async (_event, sessionId: string, provider: ProviderId, sourcePath?: string): Promise<SessionTranscript | null> => {
@@ -159,6 +212,7 @@ function registerIpcHandlers(): void {
 
   handle("sessions:update-state", async (_event, sessionId: string, provider: ProviderId, patch: SessionStatePatch): Promise<LocalSession[]> => {
     updateSessionState(provider, sessionId, patch);
+    sessionsCache.invalidate();
     return scanLocalSessions(50);
   });
 
@@ -182,7 +236,11 @@ function registerIpcHandlers(): void {
   });
 
   handle("projects:list", async (): Promise<ProjectInfo[]> => {
-    return listProjects(process.cwd());
+    const cached = projectsCache.get();
+    if (cached) return cached;
+    const result = await listProjects(process.cwd());
+    projectsCache.set(result);
+    return result;
   });
 
   handle("projects:add-directory", async (): Promise<{ projects: ProjectInfo[]; selectedPath: string | null }> => {
@@ -196,6 +254,7 @@ function registerIpcHandlers(): void {
     }
 
     const selectedPath = result.filePaths[0];
+    projectsCache.invalidate();
     return { projects: await addProjectPath(selectedPath, process.cwd()), selectedPath };
   });
 
@@ -238,10 +297,15 @@ function registerIpcHandlers(): void {
   });
 
   handle("settings:get", async (): Promise<AgentSettings> => {
-    return readAgentSettings();
+    const cached = settingsCache.get();
+    if (cached) return cached;
+    const result = await readAgentSettings();
+    settingsCache.set(result);
+    return result;
   });
 
   handle("settings:update", async (_event, settings: AgentSettings): Promise<AgentSettings> => {
+    settingsCache.invalidate();
     return writeAgentSettings(settings);
   });
 }

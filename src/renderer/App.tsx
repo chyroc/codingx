@@ -128,8 +128,8 @@ const SIDEBAR_LEGACY_DEFAULT_WIDTH = 440;
 const SIDEBAR_MIN_WIDTH = 300;
 const SIDEBAR_MAX_WIDTH = 560;
 const TOOL_GROUP_COLLAPSE_THRESHOLD = 3;
-const COMPLETED_SESSION_SCAN_ATTEMPTS = 8;
-const COMPLETED_SESSION_SCAN_DELAY_MS = 250;
+const COMPLETED_SESSION_SCAN_ATTEMPTS = 3;
+const COMPLETED_SESSION_SCAN_DELAY_MS = 500;
 
 function createLiveActivity(phase: LiveActivity["phase"], text: string, details: string[] = []): LiveActivity {
   const now = Date.now();
@@ -1680,7 +1680,7 @@ export function App() {
   );
 }
 
-function Sidebar({
+const Sidebar = memo(function Sidebar({
   activeSessionKey,
   onConversationSelect,
   onSessionMenuOpen,
@@ -1925,7 +1925,7 @@ function Sidebar({
       />
     </aside>
   );
-}
+});
 
 function SessionSearchPopover({
   activeSessionKey,
@@ -2311,7 +2311,7 @@ function RenameSessionDialog({
   );
 }
 
-function TopBar({
+const TopBar = memo(function TopBar({
   detailsOpen,
   onDetailsToggle,
   onOpenTargetSelect,
@@ -2391,7 +2391,7 @@ function TopBar({
       </div>
     </header>
   );
-}
+});
 
 function OpenTargetBadge({ option }: { option: OpenTargetOption }) {
   return <span className={`open-target-badge ${option.tone}`}>{option.iconLabel}</span>;
